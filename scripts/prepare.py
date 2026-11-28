@@ -49,7 +49,7 @@ def configure_palette(tree: Path, platform: str) -> None:
         for mode in ("light", "dark"):
             rgb = [int(tokens[mode]["background"][i:i+2], 16) / 255 for i in (1, 3, 5)]
             entry = {"idiom": "universal", "color": {"color-space": "srgb", "components":
-                     dict(zip(("red", "green", "blue", "alpha"), [str(c) for c in rgb] + ["1"]))}}
+                     dict(zip(("red", "green", "blue", "alpha"), [f"{c:.6f}" for c in rgb] + ["1.000"]))}}
             if mode == "dark":
                 entry["appearances"] = [{"appearance": "luminosity", "value": "dark"}]
             colors.append(entry)
@@ -207,7 +207,7 @@ def configure_ios(tree: Path) -> None:
     replace_exact(config, "APP_GROUP_ID = group.chat.bitchat", f"APP_GROUP_ID = group.{APP_ID}")
     replace_exact(config, "DEVELOPMENT_TEAM = L3N5LHJD5Y", "DEVELOPMENT_TEAM =")
     replace_exact(config, "MARKETING_VERSION = 1.8.0", "MARKETING_VERSION = 0.1.0")
-    replace_exact(config, "CURRENT_PROJECT_VERSION = 1", "CURRENT_PROJECT_VERSION = 2")
+    replace_exact(config, "CURRENT_PROJECT_VERSION = 1", "CURRENT_PROJECT_VERSION = 3")
     for path in (tree / "bitchat/Info.plist", tree / "bitchatShareExtension/Info.plist"):
         data = plistlib.loads(path.read_bytes())
         data["CFBundleDisplayName"] = "ROMA Dev"
@@ -217,7 +217,7 @@ def configure_ios(tree: Path) -> None:
         path.write_bytes(plistlib.dumps(data, sort_keys=False))
     privacy = tree / "bitchat/App/PrivacyScreen.swift"
     replace_exact(privacy, '        view.backgroundColor = .systemBackground',
-                  '        view.backgroundColor = UIColor(named: "RomaLaunchBackground") ?? .systemBackground')
+                  '        view.backgroundColor = (UIColor(named: "RomaLaunchBackground") ?? .systemBackground).withAlphaComponent(1)')
     start = '        let label = UILabel()\n'
     end = '            label.centerYAnchor.constraint(equalTo: view.centerYAnchor)\n        ])'
     text = privacy.read_text()
