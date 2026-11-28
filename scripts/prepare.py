@@ -120,6 +120,9 @@ def configure_ios_presentation(tree: Path) -> None:
                   'background: RomaPalette.background(colorScheme),')
     replace_exact(theme, '            accent: .blue,',
                   '            accent: RomaPalette.accent(colorScheme),')
+    replace_exact(theme, '            primary: .primary,', '            primary: RomaPalette.text(colorScheme),')
+    replace_exact(theme, '            secondary: .secondary,', '            secondary: RomaPalette.muted(colorScheme),')
+    replace_exact(theme, '            divider: separator', '            divider: RomaPalette.divider(colorScheme)')
     # Resolve flat surfaces for both appearances rather than using the glass gradient.
     replace_exact(theme, 'static func liquidGlass(_: ColorScheme)', 'static func liquidGlass(_ colorScheme: ColorScheme)')
     formatter = tree / "bitchat/ViewModels/ChatMessageFormatter.swift"
