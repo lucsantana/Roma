@@ -20,11 +20,13 @@ Runtime and mesh ownership remain with the existing activity and `AppRuntime`. O
 
 ## Validation status
 
-The initial inbox revision passed Android/iOS builds and source checks. The brand/theme revision `2f77ce6` adds the shared palette documented in [visual identity](visual-identity.md), light-by-default appearance with a persistent dark option, and private-text bubbles on iOS.
+The initial inbox revision passed Android/iOS builds and source checks. The brand/theme revision `1832c51` adds the shared palette documented in [visual identity](visual-identity.md), light-by-default appearance with a persistent dark option, and private-text bubbles on iOS.
 
 Eight local Python checks passed, including contrast across both themes and preservation of BLE/protocol/crypto bytes. Clean offline source generation passed for Android and iOS. A signed iOS device build and the Swift `RomaMessagePresentationTests` passed; the latter verifies unchanged text/link content and independent bubble/transcript caches with synthetic data.
 
-The updated iOS app was installed as an upgrade. Manual review confirmed private-text bubbles, the light background and switching between both appearances. Android installation/visual review of this brand revision and post-update BLE messaging remain pending. This is partial physical acceptance; larger text, notifications, attachments and other checklist items below still require validation.
+Android compilation and unit tests, iOS simulator compilation and source checks passed in [CI for `1832c51`](https://github.com/lucsantana/Roma/actions/runs/46094173631).
+
+The updated iOS and Android apps were installed as upgrades. An additional iOS installation also succeeded. Manual review confirmed private-text bubbles, the light background and switching between both appearances. Android visual review of this brand revision, acceptance of the additional iOS installation and post-update BLE messaging remain pending. This is partial physical acceptance; larger text, notifications, attachments and other checklist items below still require validation.
 
 ## UI acceptance checklist
 
