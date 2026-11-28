@@ -81,6 +81,7 @@ private final class RomaInboxModel: ObservableObject {
 
 @MainActor
 struct RomaRootView<Content: View>: View {
+    @StateObject private var radio = MeshtasticSession()
     @StateObject private var inbox: RomaInboxModel
     @EnvironmentObject private var peers: PeerListModel
     @EnvironmentObject private var conversation: PrivateConversationModel
@@ -125,7 +126,7 @@ struct RomaRootView<Content: View>: View {
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 header
-                if network == .meshtastic { radioPlaceholder }
+                if network == .meshtastic { MeshtasticPane(radio: radio) }
                 else { inboxContent }
             }
             Divider()
@@ -215,7 +216,22 @@ struct RomaRootView<Content: View>: View {
                     }
                     Text(romaText("roma_conversations")).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22).padding(.vertical, 18)
-                    if visibleRows.isEmpty { emptyInbox }
+                    if network == .roma {
+                        ForEach(radio.threads.filter { (!unreadOnly || $0.unread) && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.last.text.localizedCaseInsensitiveContains(query)) }) { thread in
+                            Button { radio.requestedThread = thread.id; network = .meshtastic } label: {
+                                HStack {
+                                    Image(systemName: "radio").foregroundStyle(accent)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(thread.name).fontWeight(thread.unread ? .bold : .semibold)
+                                        Text(thread.last.text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                                        Text("Meshtastic").font(.caption2).foregroundStyle(accent)
+                                    }
+                                    Spacer()
+                                }.padding(.horizontal, 22).padding(.vertical, 12)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    if visibleRows.isEmpty && (network != .roma || radio.threads.isEmpty) { emptyInbox }
                     ForEach(visibleRows) { row in
                         Button { open(row.peerID) } label: {
                             conversationRow(name: row.name, preview: row.preview, unread: row.unread, online: row.online, date: row.date)
@@ -243,18 +259,6 @@ struct RomaRootView<Content: View>: View {
                 .foregroundStyle(.secondary).multilineTextAlignment(.center)
             if query.isEmpty && !unreadOnly { Button(romaText("roma_new_conversation")) { showPeople = true } }
         }.padding(32).frame(maxWidth: .infinity)
-    }
-
-    private var radioPlaceholder: some View {
-        VStack(spacing: 20) {
-            Spacer()
-            Image(systemName: "radio").font(.system(size: 40)).foregroundStyle(accent)
-                .padding(28).background(accent.opacity(0.10), in: Circle())
-            Text(romaText("roma_lora_title")).font(.title2.bold())
-            Text(romaText("roma_lora_description")).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Text(romaText("roma_coming_soon")).font(.subheadline.weight(.semibold)).foregroundStyle(accent)
-            Spacer()
-        }.padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var peopleSheet: some View {

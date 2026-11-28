@@ -2,6 +2,9 @@
 package org.roma.messenger
 
 import androidx.activity.compose.BackHandler
+import org.roma.messenger.radio.MeshtasticViewModel
+import org.roma.messenger.radio.MeshtasticPane
+import androidx.lifecycle.viewmodel.compose.viewModel as radioViewModel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -41,6 +44,7 @@ private enum class RomaNetwork { ROMA, BITCHAT, MESHTASTIC }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RomaRoot(viewModel: ChatViewModel, content: @Composable () -> Unit) {
+    val radio: MeshtasticViewModel = radioViewModel()
     var network by rememberSaveable { mutableStateOf(RomaNetwork.ROMA) }
     var workspace by rememberSaveable { mutableStateOf(false) }
     var returnToInbox by rememberSaveable { mutableStateOf(false) }
@@ -97,17 +101,7 @@ fun RomaRoot(viewModel: ChatViewModel, content: @Composable () -> Unit) {
                     }
                 }
                 if (network == RomaNetwork.MESHTASTIC) {
-                    Column(Modifier.weight(1f).fillMaxWidth().padding(28.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Surface(shape = CircleShape, color = colors.surfaceVariant) {
-                            Icon(Icons.Outlined.CellTower, null, Modifier.padding(24.dp).size(40.dp), tint = colors.primary)
-                        }
-                        Spacer(Modifier.height(24.dp))
-                        Text(stringResource(R.string.roma_lora_title), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(12.dp))
-                        Text(stringResource(R.string.roma_lora_description), color = colors.onSurfaceVariant)
-                        Spacer(Modifier.height(20.dp))
-                        Text(stringResource(R.string.roma_coming_soon), color = colors.primary, style = MaterialTheme.typography.labelLarge)
-                    }
+                    Box(Modifier.weight(1f)) { MeshtasticPane(radio) }
                 } else {
                     OutlinedTextField(value = query, onValueChange = { query = it }, placeholder = { Text(stringResource(R.string.roma_search)) },
                         leadingIcon = { Icon(Icons.Outlined.Search, null) },
@@ -143,7 +137,14 @@ fun RomaRoot(viewModel: ChatViewModel, content: @Composable () -> Unit) {
                             }
                         }
                         item { Text(stringResource(R.string.roma_conversations), Modifier.padding(horizontal = 22.dp, vertical = 16.dp), style = MaterialTheme.typography.titleSmall, color = colors.onSurfaceVariant) }
-                        if (visible.isEmpty()) item {
+                        if (network == RomaNetwork.ROMA) {
+                            items(radio.threads.filter { (!unreadOnly || it.unread) && (query.isBlank() || it.name.contains(query, true) || it.last.text.contains(query, true)) }, key = { "meshtastic:${it.id}" }) { thread ->
+                                Row(Modifier.fillMaxWidth().clickable { radio.requestedThread = thread.id; network = RomaNetwork.MESHTASTIC }.padding(horizontal = 22.dp, vertical = 14.dp)) {
+                                    Column { Text(thread.name, fontWeight = FontWeight.SemiBold); Text(thread.last.text, maxLines = 1, color = colors.onSurfaceVariant); Text("Meshtastic", color = colors.primary, style = MaterialTheme.typography.labelSmall) }
+                                }
+                            }
+                        }
+                        if (visible.isEmpty() && (network != RomaNetwork.ROMA || radio.threads.isEmpty())) item {
                             Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(Icons.AutoMirrored.Outlined.Chat, null, Modifier.size(42.dp), tint = colors.primary)
                                 Spacer(Modifier.height(16.dp))

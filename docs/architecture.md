@@ -14,7 +14,7 @@ This keeps the original networking, private-message protocols, channels and plat
 4. Bitchat and Meshtastic adapters retaining native protocols.
 5. Bluetooth and Meshtastic radios.
 
-Meshtastic integration is not present in the first BLE build. Track its implementation separately; retain the upstream clients' configuration, channels, maps, nodes, telemetry and applicable integrations.
+The [native Meshtastic adapter](meshtastic.md) adds foreground Bluetooth radio connection, node/channel discovery and text messaging. It leaves radio configuration unchanged. Full configuration editing, maps/telemetry, background acceptance and other upstream client features remain subsequent work.
 
 ## Compatibility boundaries
 

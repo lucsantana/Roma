@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import Foundation
+import MeshtasticProtobufs
+import Testing
+@testable import bitchat
+
+@MainActor
+struct RadioCodecTests {
+    @Test func handshakeUsesOfficialField() throws {
+        #expect(try RadioCodec.config(1) == Foundation.Data([0x18, 0x01]))
+    }
+    @Test func textRoundTripsWithoutChangingAddressOrUtf8() throws {
+        let bytes = try RadioCodec.text("Olá 👋", to: 0x12345678, channel: 2, id: 123)
+        let packet = try ToRadio(serializedBytes: bytes).packet
+        #expect(packet.to == 0x12345678 && packet.channel == 2 && packet.id == 123)
+        #expect(packet.wantAck)
+        #expect(packet.decoded.portnum == .textMessageApp)
+        #expect(String(data: packet.decoded.payload, encoding: .utf8) == "Olá 👋")
+        let broadcast = try ToRadio(serializedBytes: RadioCodec.text("canal", to: .max, channel: 0, id: 1))
+        #expect(!broadcast.packet.wantAck)
+    }
+    @Test func rejectsOversizeOrInvalidEnvelope() throws {
+        for value in ["", " ", String(repeating: "á", count: 101)] {
+            #expect(throws: RadioError.self) { try RadioCodec.text(value, to: 10, channel: 0, id: 1) }
+        }
+        #expect(throws: RadioError.self) { try RadioCodec.text("ok", to: 10, channel: 8, id: 1) }
+        #expect(throws: RadioError.self) { try RadioCodec.text("ok", to: 10, channel: 0, id: 0) }
+        _ = try RadioCodec.text(String(repeating: "a", count: 200), to: 10, channel: 0, id: 1)
+    }
+    @Test func unknownFieldsAndMalformedFrames() throws {
+        _ = try FromRadio(serializedBytes: [UInt8](arrayLiteral: 0x08, 0x01, 0xA0, 0x06, 0x01))
+        #expect(throws: (any Error).self) { try FromRadio(serializedBytes: [UInt8](arrayLiteral: 0x12, 0x7F)) }
+    }
+}

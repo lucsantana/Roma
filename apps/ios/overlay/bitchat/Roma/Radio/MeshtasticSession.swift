@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import CoreBluetooth
+import Combine
+import Foundation
+import MeshtasticProtobufs
+
+@MainActor
+final class MeshtasticSession: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+    static let service = CBUUID(string: "6ba1b218-15a8-461f-9fa8-5dcae273eafd")
+    private static let fromRadio = CBUUID(string: "2c55e69e-4993-11ed-b878-0242ac120002")
+    private static let toRadio = CBUUID(string: "f75c76d2-129e-4dad-a1dd-7866124401e7")
+    private static let fromNum = CBUUID(string: "ed9da18c-a800-4f66-a670-aa7547e34453")
+    @Published private(set) var radios: [CBPeripheral] = []
+    @Published private(set) var nodes: [RadioNode] = []
+    @Published private(set) var channels: [UInt32: String] = [:]
+    @Published private(set) var messages: [RadioMessage] = []
+    @Published private(set) var state = "Desconectado"
+    @Published private(set) var ready = false
+    @Published private(set) var scanning = false
+    @Published private(set) var error: String?
+    @Published var requestedThread: String?
+    @Published private(set) var radioName = "Meshtastic"
+    private var central: CBCentralManager!
+    private var peripheral: CBPeripheral?
+    private var input: CBCharacteristic?
+    private var output: CBCharacteristic?
+    private var configID: UInt32 = 0
+    private var hopLimit: UInt32 = 3
+    @Published private(set) var radioSettings = ""
+    private var myNode: UInt32 = 0
+    private var reading = false
+    private var writes: [(Foundation.Data, UInt32?)] = []
+    private var writing = false
+    private var timer: Task<Void, Never>?
+    private var archiveKey: String?
+
+    override init() {
+        super.init()
+        central = CBCentralManager(delegate: self, queue: .main)
+        archiveKey = UserDefaults.standard.string(forKey: "roma.mesh.lastArchive")
+        radioName = UserDefaults.standard.string(forKey: "roma.mesh.lastRadioName") ?? "Meshtastic"
+        if let key = archiveKey, let data = UserDefaults.standard.data(forKey: key), let saved = try? JSONDecoder().decode([RadioMessage].self, from: data) {
+            messages = Array(saved.suffix(500)).map { var m = $0; if m.status == "Enviando ao rádio" { m.status = "Resultado desconhecido" }; return m }
+        }
+    }
+    var threads: [RadioThread] {
+        Dictionary(grouping: messages, by: \.thread).compactMap { key, values in
+            guard let last = values.last else { return nil }
+            return RadioThread(id: key, name: title(key), last: last, unread: values.contains { $0.unread })
+        }.sorted { $0.last.date > $1.last.date }
+    }
+    func title(_ thread: String) -> String {
+        if thread.hasPrefix("c:"), let n = UInt32(thread.dropFirst(2)) { return channels[n] ?? "Canal \(n)" }
+        let n = UInt32(thread.dropFirst(2)) ?? 0
+        return nodes.first { $0.id == n }?.name ?? String(format: "!%08x", n)
+    }
+    func scan() {
+        guard central.state == .poweredOn else { error = "Ative e autorize o Bluetooth."; return }
+        guard peripheral == nil else { return }
+        radios = []; error = nil; scanning = true; state = "Buscando rádios"
+        central.scanForPeripherals(withServices: [Self.service], options: nil)
+        Task { try? await Task.sleep(for: .seconds(15)); if self.scanning { self.central.stopScan(); self.scanning = false; self.state = "Selecione um rádio" } }
+    }
+    func connect(_ radio: CBPeripheral) {
+        disconnect(); central.stopScan(); scanning = false; radios = []
+        peripheral = radio; radio.delegate = self; radioName = radio.name ?? "Meshtastic"
+        archiveKey = "roma.mesh.messages.\(radio.identifier.uuidString)"
+        if let data = UserDefaults.standard.data(forKey: archiveKey!), let saved = try? JSONDecoder().decode([RadioMessage].self, from: data) {
+            messages = Array(saved.suffix(500)).map { var m = $0; if m.status == "Enviando ao rádio" { m.status = "Resultado desconhecido" }; return m }
+        } else { messages = [] }
+        nodes = []; channels = [:]; myNode = 0; hopLimit = 3; radioSettings = ""; error = nil; state = "Conectando"
+        central.connect(radio); deadline("A conexão/configuração do rádio expirou.", seconds: 45)
+    }
+    func disconnect() {
+        timer?.cancel(); timer = nil; ready = false; scanning = false; reading = false; writing = false
+        failPending(); writes = []; input = nil; output = nil; central.stopScan()
+        if let p = peripheral { central.cancelPeripheralConnection(p) }
+        peripheral = nil; state = "Desconectado"
+    }
+    func markRead(_ thread: String) {
+        for i in messages.indices where messages[i].thread == thread { messages[i].unread = false }; save()
+    }
+    func send(_ text: String, thread: String, channel: UInt32) {
+        guard writes.count < 8 else { error = "Aguarde o envio das mensagens pendentes."; return }
+        guard channels[channel] != nil else { error = "Escolha um canal configurado no rádio."; return }
+        guard ready else { error = "Conecte um rádio e aguarde a configuração."; return }
+        let to: UInt32
+        if thread.hasPrefix("c:") { to = UInt32.max } else if let n = UInt32(thread.dropFirst(2)), n != 0, n != myNode { to = n }
+        else { error = "Destino inválido."; return }
+        let id = UInt32.random(in: 1...UInt32.max)
+        do {
+            let bytes = try RadioCodec.text(text, to: to, channel: channel, id: id, hopLimit: hopLimit)
+            guard let p = peripheral, bytes.count <= p.maximumWriteValueLength(for: .withResponse) else {
+                error = "O limite Bluetooth deste rádio é insuficiente para a mensagem."; return
+            }
+            error = nil
+            messages.append(RadioMessage(id: "\(myNode):\(id)", packetID: id, from: myNode, to: to,
+                channel: channel, text: text, date: Date(), outgoing: true, status: "Enviando ao rádio", unread: false))
+            save(); writes.append((bytes, id)); pump()
+        } catch { self.error = "Use texto de até 200 bytes UTF‑8 e um canal configurado." }
+    }
+    private func deadline(_ message: String, seconds: Int) {
+        timer?.cancel()
+        timer = Task { try? await Task.sleep(for: .seconds(seconds)); guard !Task.isCancelled else { return }; self.error = message; self.disconnect() }
+    }
+    private func save() {
+        if messages.count > 500 { messages = Array(messages.suffix(500)) }
+        guard let key = archiveKey, let data = try? JSONEncoder().encode(messages) else { return }
+        UserDefaults.standard.set(key, forKey: "roma.mesh.lastArchive")
+        UserDefaults.standard.set(radioName, forKey: "roma.mesh.lastRadioName")
+        UserDefaults.standard.set(data, forKey: key)
+    }
+    private func failPending() {
+        for i in messages.indices where messages[i].status == "Enviando ao rádio" { messages[i].status = "Resultado desconhecido — reenvie manualmente se necessário" }; save()
+    }
+    private func pump() {
+        guard !reading, !writing, !writes.isEmpty, let p = peripheral, let output else { return }
+        writing = true; p.writeValue(writes[0].0, for: output, type: .withResponse)
+        if ready { deadline("Sem resposta Bluetooth do rádio.", seconds: 15) }
+    }
+    private func drain() {
+        guard !reading, !writing, let p = peripheral, let input else { return }
+        reading = true; p.readValue(for: input)
+        if ready { deadline("A leitura Bluetooth expirou.", seconds: 15) }
+    }
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        if central.state != .poweredOn { disconnect(); error = "Bluetooth indisponível ou sem permissão." }
+    }
+    func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        if !radios.contains(where: { $0.identifier == peripheral.identifier }) { radios.append(peripheral) }
+    }
+    func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard self.peripheral === peripheral else { return }
+        state = "Carregando configuração"; peripheral.discoverServices([Self.service])
+    }
+    func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        guard self.peripheral === peripheral else { return }; self.error = "Não foi possível conectar ao rádio."; disconnect()
+    }
+    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        guard self.peripheral === peripheral else { return }; disconnect()
+    }
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard self.peripheral === peripheral, error == nil, let service = peripheral.services?.first(where: { $0.uuid == Self.service }) else { self.error = "Serviço Meshtastic não encontrado."; disconnect(); return }
+        peripheral.discoverCharacteristics([Self.fromRadio, Self.toRadio, Self.fromNum], for: service)
+    }
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard self.peripheral === peripheral, error == nil else { self.error = "Falha ao ler o serviço Meshtastic."; disconnect(); return }
+        input = service.characteristics?.first { $0.uuid == Self.fromRadio }
+        output = service.characteristics?.first { $0.uuid == Self.toRadio }
+        guard input != nil, output != nil, let notify = service.characteristics?.first(where: { $0.uuid == Self.fromNum }) else { self.error = "Rádio sem a API Meshtastic esperada."; disconnect(); return }
+        peripheral.setNotifyValue(true, for: notify)
+    }
+    func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        guard self.peripheral === peripheral, characteristic.uuid == Self.fromNum else { return }
+        guard error == nil, characteristic.isNotifying else { self.error = "Falha ao ativar notificações do rádio."; disconnect(); return }
+        configID = UInt32.random(in: 1...UInt32.max)
+        do { writes.append((try RadioCodec.config(configID), nil)); pump() }
+        catch { self.error = "Falha ao iniciar a configuração."; disconnect() }
+    }
+    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard self.peripheral === peripheral, characteristic.uuid == Self.toRadio, writing, !writes.isEmpty else { return }
+        let item = writes.removeFirst(); writing = false
+        guard error == nil else { self.error = "O rádio recusou a escrita Bluetooth."; disconnect(); return }
+        if let id = item.1, let index = messages.firstIndex(where: { $0.packetID == id && $0.outgoing }) {
+            messages[index].status = "Enviado ao rádio — sem confirmação de leitura"; save()
+        }
+        if ready { timer?.cancel() }
+        drain()
+    }
+    func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard self.peripheral === peripheral else { return }
+        if characteristic.uuid == Self.fromNum { if error == nil { drain() }; return }
+        guard characteristic.uuid == Self.fromRadio else { return }
+        reading = false
+        guard error == nil, let bytes = characteristic.value, bytes.count <= 512 else { self.error = "Erro na leitura do rádio."; disconnect(); return }
+        if bytes.isEmpty { if ready { timer?.cancel() }; pump(); return }
+        do { apply(try FromRadio(serializedBytes: bytes)) }
+        catch { self.error = "Pacote Meshtastic inválido."; disconnect(); return }
+        drain()
+    }
+    private func apply(_ frame: FromRadio) {
+        switch frame.payloadVariant {
+        case .myInfo(let info): myNode = info.myNodeNum; nodes.removeAll { $0.id == myNode }
+        case .nodeInfo(let info):
+            let name = String((info.user.longName.isEmpty ? info.user.shortName : info.user.longName).prefix(80))
+            if info.num != myNode, !nodes.contains(where: { $0.id == info.num }), nodes.count < 1000 { nodes.append(RadioNode(id: info.num, name: name.isEmpty ? String(format: "!%08x", info.num) : name)) }
+        case .channel(let channel):
+            if channel.index >= 0, channel.index < 8, channel.role != .disabled {
+                channels[UInt32(channel.index)] = channel.settings.name.isEmpty ? "Canal \(channel.index)" : String(channel.settings.name.prefix(40))
+            }
+        case .configCompleteID(let id):
+            if id == configID, myNode != 0 { ready = true; state = "Conectado a \(radioName)"; timer?.cancel() }
+        case .config(let config):
+            if case .lora(let lora)? = config.payloadVariant {
+                hopLimit = min(7, lora.hopLimit)
+                radioSettings = "Região: \(lora.region) · Saltos: \(hopLimit)"
+            }
+        case .queueStatus(let queue):
+            if queue.res != 0, let index = messages.firstIndex(where: { $0.outgoing && $0.packetID == queue.meshPacketID }) {
+                messages[index].status = "Rádio recusou a mensagem (fila ocupada)"; save()
+            }
+        case .packet(let packet): receive(packet)
+        case .rebooted(let rebooted): if rebooted { error = "O rádio reiniciou. Conecte novamente."; disconnect() }
+        default: break // Do not retain position, keys, telemetry or radio configuration.
+        }
+    }
+    private func receive(_ packet: MeshPacket) {
+        guard case .decoded(let data)? = packet.payloadVariant else { return }
+        if data.portnum == .routingApp, data.requestID != 0,
+           let index = messages.firstIndex(where: { $0.outgoing && $0.packetID == data.requestID }),
+           let routing = try? Routing(serializedBytes: data.payload) {
+            guard case .errorReason(let reason)? = routing.variant else { return }
+            messages[index].status = reason == .none ? "ACK Meshtastic recebido — não é leitura" : "Falha na rede: \(reason)"
+            save(); return
+        }
+        guard data.portnum == .textMessageApp, data.payload.count <= 233,
+              let text = String(data: data.payload, encoding: .utf8), !text.isEmpty else { return }
+        let key = "\(packet.from):\(packet.id)"
+        guard !messages.contains(where: { $0.id == key }), packet.from != myNode,
+              packet.to == UInt32.max || packet.to == myNode else { return }
+        messages.append(RadioMessage(id: key, packetID: packet.id, from: packet.from, to: packet.to,
+            channel: packet.channel, text: text, date: Date(), outgoing: false, status: "Recebido por Meshtastic", unread: true)); save()
+    }
+}

@@ -70,6 +70,9 @@ def configure_palette(tree: Path, platform: str) -> None:
 
 
 def configure_android(tree: Path) -> None:
+    mesh = json.loads((ROOT / "meshtastic.lock.json").read_text())["android"]
+    replace_exact(tree / "app/build.gradle.kts", "dependencies {",
+                  f'dependencies {{\n    implementation("{mesh["artifact"]}:{mesh["version"]}")')
     configure_palette(tree, "android")
     replace_exact(tree / "app/build.gradle.kts", 'applicationId = "com.bitchat.droid"', f'applicationId = "{APP_ID}"')
     replace_exact(tree / "app/build.gradle.kts", 'versionName = "2.0.3"', 'versionName = "0.1.0-dev"')
@@ -149,6 +152,11 @@ def configure_ios_presentation(tree: Path) -> None:
 
 
 def configure_ios(tree: Path) -> None:
+    foundation = tree / "localPackages/BitFoundation/Package.swift"
+    replace_exact(foundation, '.package(path: "../BitLogger")',
+                  '.package(path: "../BitLogger"),\n        .package(path: "../MeshtasticProtobufs")')
+    replace_exact(foundation, '.product(name: "BitLogger", package: "BitLogger")',
+                  '.product(name: "BitLogger", package: "BitLogger"),\n                .product(name: "MeshtasticProtobufs", package: "MeshtasticProtobufs")')
     configure_ios_ble_discovery(tree)
     replace_exact(tree / "bitchat/BitchatApp.swift", "            ContentView()",
                   "            RomaRootView(runtime: runtime) { ContentView() }")
@@ -222,6 +230,7 @@ def prepare(platform: str, offline: bool = False) -> Path:
             "schema": 1, "platform": platform, "upstream": entry,
             "lock_sha256": hashlib.sha256(lock_bytes).hexdigest(),
             "palette_sha256": hashlib.sha256((ROOT / "design/palette.json").read_bytes()).hexdigest(),
+            "meshtastic_lock_sha256": hashlib.sha256((ROOT / "meshtastic.lock.json").read_bytes()).hexdigest(),
             "prepare_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             "overlay_sha256": {
                 str(path.relative_to(overlay)): hashlib.sha256(path.read_bytes()).hexdigest()
