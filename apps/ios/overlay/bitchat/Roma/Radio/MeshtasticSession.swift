@@ -5,7 +5,7 @@ import Foundation
 import MeshtasticProtobufs
 
 @MainActor
-final class MeshtasticSession: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCentralManagerDelegate, @preconcurrency CBPeripheralDelegate {
     static let service = CBUUID(string: "6ba1b218-15a8-461f-9fa8-5dcae273eafd")
     private static let fromRadio = CBUUID(string: "2c55e69e-4993-11ed-b878-0242ac120002")
     private static let toRadio = CBUUID(string: "f75c76d2-129e-4dad-a1dd-7866124401e7")
