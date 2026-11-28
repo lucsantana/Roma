@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package org.roma.messenger.radio
+
+import android.app.Application
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import okio.ByteString.Companion.encodeUtf8
+import okio.ByteString.Companion.toByteString
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.meshtastic.proto.*
+
+@RunWith(RobolectricTestRunner::class)
+class RadioReceiveTest {
+    @Test fun liveNodeInfoAndDuplicateTextUpdateTheSameConversation() {
+        val app: Application = ApplicationProvider.getApplicationContext()
+        val model = MeshtasticViewModel(app)
+        try {
+            model.applyFrame(FromRadio.build { my_info = MyNodeInfo.build { my_node_num = 1 } })
+            val node = User.build { long_name = "Synthetic peer" }.encode().toByteString()
+            model.applyFrame(FromRadio.build { packet = MeshPacket.build { from = 2; to = -1; decoded = Data.build { portnum = PortNum.NODEINFO_APP; payload = node } } })
+            assertEquals("Synthetic peer", model.nodes.single().name)
+            val text = FromRadio.build { packet = MeshPacket.build { from = 2; to = 1; id = 9; pki_encrypted = true; decoded = Data.build { portnum = PortNum.TEXT_MESSAGE_APP; payload = "Olá".encodeUtf8() } } }
+            model.applyFrame(text); model.applyFrame(text)
+            assertEquals(1, model.messages.size)
+            assertEquals("Olá", model.messages.single().text)
+            assertTrue(model.messages.single().unread)
+            assertEquals("Rádio indica PKI Meshtastic", model.messages.single().status)
+            model.markRead("n:2")
+            assertFalse(model.messages.single().unread)
+        } finally {
+            MeshtasticViewModel.clearForPanic(app)
+            MeshtasticViewModel.resumeAfterPanic()
+            app.getSharedPreferences("roma_meshtastic", Context.MODE_PRIVATE).edit().clear().commit()
+        }
+    }
+}

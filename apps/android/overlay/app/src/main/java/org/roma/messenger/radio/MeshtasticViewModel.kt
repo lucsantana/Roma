@@ -192,19 +192,14 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
                 reading = false
                 if (status != BluetoothGatt.GATT_SUCCESS || bytes.size > 512) { fail("Erro na leitura do rádio."); return@active }
                 if (bytes.isEmpty()) { if (ready) cancelDeadline(); pump(); return@active }
-                try { apply(FromRadio.ADAPTER.decode(bytes)) } catch (_: Exception) { fail("Pacote Meshtastic inválido."); return@active }
+                try { applyFrame(FromRadio.ADAPTER.decode(bytes)) } catch (_: Exception) { fail("Pacote Meshtastic inválido."); return@active }
                 drain()
             }
         }
     }
-    private fun apply(frame: FromRadio) {
+    internal fun applyFrame(frame: FromRadio) {
         frame.my_info?.let { myNode = it.my_node_num; nodes = nodes.filter { node -> node.number != myNode } }
-        frame.node_info?.let { info ->
-            if (info.num != myNode && nodes.size < 1000 && nodes.none { it.number == info.num }) {
-                val name = info.user?.long_name?.ifEmpty { info.user?.short_name ?: "" }?.take(80).orEmpty()
-                nodes = nodes + RadioNode(info.num, name.ifEmpty { "!%08x".format(info.num) })
-            }
-        }
+        frame.node_info?.let { info -> recordNode(info.num, info.user?.long_name?.ifEmpty { info.user?.short_name ?: "" }.orEmpty()) }
         frame.channel?.let { c -> if (c.index in 0..7 && c.role != org.meshtastic.proto.Channel.Role.DISABLED) channels = channels + (c.index to (c.settings?.name?.take(40)?.ifEmpty { "Canal ${c.index}" } ?: "Canal ${c.index}")) }
         if (frame.config_complete_id == configID && myNode != 0) { ready = true; state = "Conectado a $radioName"; cancelDeadline() }
         if (frame.rebooted == true) { fail("O rádio reiniciou. Conecte novamente."); return }
@@ -217,6 +212,10 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
         }
         frame.packet?.let { packet ->
             val data = packet.decoded ?: return@let
+            if (data.portnum == PortNum.NODEINFO_APP && data.payload.size <= 233) {
+                val user = try { org.meshtastic.proto.User.ADAPTER.decode(data.payload) } catch (_: Exception) { return@let }
+                recordNode(packet.from, user.long_name.ifEmpty { user.short_name }); return@let
+            }
             if (data.portnum == PortNum.ROUTING_APP && data.request_id != 0) {
                 val routing = try { Routing.ADAPTER.decode(data.payload) } catch (_: Exception) { return@let }
                 val reason = routing.error_reason ?: return@let
@@ -225,10 +224,17 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
                 val text = try { Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(data.payload.toByteArray())).toString() } catch (_: java.nio.charset.CharacterCodingException) { return@let }
                 val key = "${packet.from}:${packet.id}"
                 if (text.isNotEmpty() && messages.none { it.id == key }) {
-                    messages = messages + RadioMessage(key, packet.id, packet.from, packet.to, packet.channel, text, System.currentTimeMillis(), false, "Recebido por Meshtastic", true); save()
+                    if (nodes.none { it.number == packet.from }) recordNode(packet.from, "")
+                    messages = messages + RadioMessage(key, packet.id, packet.from, packet.to, packet.channel, text, System.currentTimeMillis(), false, if (packet.pki_encrypted) "Rádio indica PKI Meshtastic" else "Recebido sem PKI; proteção depende do canal", true); save()
                 }
             }
         }
+    }
+    private fun recordNode(number: Int, name: String) {
+        if (number == 0 || number == myNode) return
+        val label = name.take(80).ifEmpty { "!%08x".format(number) }
+        if (nodes.any { it.number == number }) nodes = nodes.map { if (it.number == number) RadioNode(number, label) else it }
+        else if (nodes.size < 1000) nodes = nodes + RadioNode(number, label)
     }
     private fun save() {
         if (panicBlocked) return

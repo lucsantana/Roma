@@ -202,8 +202,7 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         switch frame.payloadVariant {
         case .myInfo(let info): myNode = info.myNodeNum; nodes.removeAll { $0.id == myNode }
         case .nodeInfo(let info):
-            let name = String((info.user.longName.isEmpty ? info.user.shortName : info.user.longName).prefix(80))
-            if info.num != myNode, !nodes.contains(where: { $0.id == info.num }), nodes.count < 1000 { nodes.append(RadioNode(id: info.num, name: name.isEmpty ? String(format: "!%08x", info.num) : name)) }
+            recordNode(info.num, name: info.user.longName.isEmpty ? info.user.shortName : info.user.longName)
         case .channel(let channel):
             if channel.index >= 0, channel.index < 8, channel.role != .disabled {
                 channels[UInt32(channel.index)] = channel.settings.name.isEmpty ? "Canal \(channel.index)" : String(channel.settings.name.prefix(40))
@@ -224,8 +223,18 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         default: break // Do not retain position, keys, telemetry or radio configuration.
         }
     }
+    private func recordNode(_ id: UInt32, name: String) {
+        guard id != 0, id != myNode else { return }
+        let label = name.isEmpty ? String(format: "!%08x", id) : String(name.prefix(80))
+        if let index = nodes.firstIndex(where: { $0.id == id }) { nodes[index] = RadioNode(id: id, name: label) }
+        else if nodes.count < 1000 { nodes.append(RadioNode(id: id, name: label)) }
+    }
     private func receive(_ packet: MeshPacket) {
         guard case .decoded(let data)? = packet.payloadVariant else { return }
+        if data.portnum == .nodeinfoApp, data.payload.count <= 233,
+           let user = try? MeshtasticProtobufs.User(serializedBytes: data.payload) {
+            recordNode(packet.from, name: user.longName.isEmpty ? user.shortName : user.longName); return
+        }
         if data.portnum == .routingApp, data.requestID != 0,
            let index = messages.firstIndex(where: { $0.outgoing && $0.packetID == data.requestID }),
            let routing = try? Routing(serializedBytes: data.payload) {
@@ -238,7 +247,8 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         let key = "\(packet.from):\(packet.id)"
         guard !messages.contains(where: { $0.id == key }), packet.from != myNode,
               packet.to == UInt32.max || packet.to == myNode else { return }
+        if !nodes.contains(where: { $0.id == packet.from }) { recordNode(packet.from, name: "") }
         messages.append(RadioMessage(id: key, packetID: packet.id, from: packet.from, to: packet.to,
-            channel: packet.channel, text: text, date: Date(), outgoing: false, status: "Recebido por Meshtastic", unread: true)); save()
+            channel: packet.channel, text: text, date: Date(), outgoing: false, status: packet.pkiEncrypted ? "Rádio indica PKI Meshtastic" : "Recebido sem PKI; proteção depende do canal", unread: true)); save()
     }
 }
