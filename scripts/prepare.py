@@ -45,7 +45,22 @@ def configure_palette(tree: Path, platform: str) -> None:
         path = tree / "bitchat/Roma/RomaPalette.swift"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(source + "}\n")
+        colors = []
+        for mode in ("light", "dark"):
+            rgb = [int(tokens[mode]["background"][i:i+2], 16) / 255 for i in (1, 3, 5)]
+            entry = {"idiom": "universal", "color": {"color-space": "srgb", "components":
+                     dict(zip(("red", "green", "blue", "alpha"), [str(c) for c in rgb] + ["1"]))}}
+            if mode == "dark":
+                entry["appearances"] = [{"appearance": "luminosity", "value": "dark"}]
+            colors.append(entry)
+        asset = tree / "bitchat/Assets.xcassets/RomaLaunchBackground.colorset"
+        asset.mkdir(parents=True, exist_ok=True)
+        (asset / "Contents.json").write_text(json.dumps({"colors": colors, "info": {"author": "xcode", "version": 1}}, indent=2) + "\n")
     else:
+        for mode, folder in (("light", "values"), ("dark", "values-night")):
+            colors = tree / "app/src/main/res" / folder / "roma_launch.xml"
+            colors.parent.mkdir(parents=True, exist_ok=True)
+            colors.write_text(f'<resources><color name="roma_launch_background">{tokens[mode]["background"]}</color></resources>\n')
         path = tree / "app/src/main/java/com/bitchat/android/ui/theme/Theme.kt"
         text = path.read_text()
         for mode in ("dark", "light"):
@@ -74,6 +89,13 @@ def configure_android(tree: Path) -> None:
     replace_exact(tree / "app/build.gradle.kts", "dependencies {",
                   f'dependencies {{\n    implementation("{mesh["artifact"]}:{mesh["version"]}")')
     configure_palette(tree, "android")
+    for path in (tree / "app/src/main/res").glob("values*/themes.xml"):
+        replace_exact(path, '        <!-- Ensure smooth transitions -->',
+                      '        <item name="android:windowBackground">@color/roma_launch_background</item>\n'
+                      '        <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/roma_launch_background</item>\n'
+                      '        <item name="android:windowSplashScreenAnimatedIcon" tools:targetApi="31">@drawable/ic_launcher_foreground</item>\n'
+                      '        <item name="android:windowSplashScreenIconBackgroundColor" tools:targetApi="31">@color/roma_launch_background</item>\n'
+                      '        <!-- Ensure smooth transitions -->')
     model = tree / "app/src/main/java/com/bitchat/android/ui/ChatViewModel.kt"
     replace_exact(model, '        val conversationsCleared =',
                   '        val radioHistoryCleared = org.roma.messenger.radio.MeshtasticViewModel.clearForPanic(getApplication())\n        val conversationsCleared =')
@@ -82,6 +104,7 @@ def configure_android(tree: Path) -> None:
                   '        org.roma.messenger.radio.MeshtasticViewModel.resumeAfterPanic()\n        recreateMeshServiceAfterPanic()\n')
     replace_exact(tree / "app/build.gradle.kts", 'applicationId = "com.bitchat.droid"', f'applicationId = "{APP_ID}"')
     replace_exact(tree / "app/build.gradle.kts", 'versionName = "2.0.3"', 'versionName = "0.1.0-dev"')
+    replace_exact(tree / "app/build.gradle.kts", "versionCode = 40", "versionCode = 41")
     main = tree / "app/src/main"
     replace_exact(main / "java/com/bitchat/android/MainActivity.kt",
                   "ChatScreen(viewModel = chatViewModel)",
@@ -184,6 +207,7 @@ def configure_ios(tree: Path) -> None:
     replace_exact(config, "APP_GROUP_ID = group.chat.bitchat", f"APP_GROUP_ID = group.{APP_ID}")
     replace_exact(config, "DEVELOPMENT_TEAM = L3N5LHJD5Y", "DEVELOPMENT_TEAM =")
     replace_exact(config, "MARKETING_VERSION = 1.8.0", "MARKETING_VERSION = 0.1.0")
+    replace_exact(config, "CURRENT_PROJECT_VERSION = 1", "CURRENT_PROJECT_VERSION = 2")
     for path in (tree / "bitchat/Info.plist", tree / "bitchatShareExtension/Info.plist"):
         data = plistlib.loads(path.read_bytes())
         data["CFBundleDisplayName"] = "ROMA Dev"
@@ -191,7 +215,29 @@ def configure_ios(tree: Path) -> None:
             if key.startswith("NS") and key.endswith("UsageDescription") and isinstance(value, str):
                 data[key] = value.replace("bitchat uses", "ROMA uses").replace("bitchat lets", "ROMA lets")
         path.write_bytes(plistlib.dumps(data, sort_keys=False))
+    privacy = tree / "bitchat/App/PrivacyScreen.swift"
+    replace_exact(privacy, '        view.backgroundColor = .systemBackground',
+                  '        view.backgroundColor = UIColor(named: "RomaLaunchBackground") ?? .systemBackground')
+    start = '        let label = UILabel()\n'
+    end = '            label.centerYAnchor.constraint(equalTo: view.centerYAnchor)\n        ])'
+    text = privacy.read_text()
+    old = text[text.index(start):text.index(end) + len(end)]
+    replace_exact(privacy, old,
+                  '        let logo = UIImageView(image: UIImage(named: "RomaLogo"))\n'
+                  '        logo.contentMode = .scaleAspectFit\n'
+                  '        logo.accessibilityLabel = "ROMA"\n'
+                  '        logo.isAccessibilityElement = true\n'
+                  '        logo.translatesAutoresizingMaskIntoConstraints = false\n'
+                  '        view.addSubview(logo)\n'
+                  '        NSLayoutConstraint.activate([\n'
+                  '            logo.centerXAnchor.constraint(equalTo: view.centerXAnchor),\n'
+                  '            logo.centerYAnchor.constraint(equalTo: view.centerYAnchor),\n'
+                  '            logo.widthAnchor.constraint(equalToConstant: 128),\n'
+                  '            logo.heightAnchor.constraint(equalToConstant: 128)\n'
+                  '        ])')
     project = tree / "bitchat.xcodeproj/project.pbxproj"
+    replace_exact(project, 'ASSETCATALOG_COMPILER_APPICON_NAME = AppIconDebug;',
+                  'ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;', 2)
     replace_exact(project, "INFOPLIST_KEY_CFBundleDisplayName = bitchat;",
                   'INFOPLIST_KEY_CFBundleDisplayName = "ROMA Dev";', 6)
     (tree / "Configs/Local.xcconfig.example").write_text(
