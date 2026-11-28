@@ -20,9 +20,11 @@ Runtime and mesh ownership remain with the existing activity and `AppRuntime`. O
 
 ## Validation status
 
-Revision `27631ff` passed source integration checks, Android debug compilation and unit tests, and the iOS simulator build in [CI](https://github.com/lucsantana/Roma/actions/runs/40630762191). A signed iOS device build also succeeded. The Android development package was signed with the existing local development key; signature verification passed and its code/resources match the CI artifact.
+The initial inbox revision passed Android/iOS builds and source checks. The brand/theme revision `2f77ce6` adds the shared palette documented in [visual identity](visual-identity.md), light-by-default appearance with a persistent dark option, and private-text bubbles on iOS.
 
-Synthetic SwiftUI layout previews were reviewed for the populated inbox in light/dark appearance and the Meshtastic placeholder. These use fixture data and a desktop rendering host; they are not physical-phone screenshots or interactive acceptance results. Android visual review, native navigation, larger text, notifications and post-update BLE messaging remain pending. Installation and physical testing were deferred; the existing device installations have not been changed by this UI work.
+Eight local Python checks passed, including contrast across both themes and preservation of BLE/protocol/crypto bytes. Clean offline source generation passed for Android and iOS. A signed iOS device build and the Swift `RomaMessagePresentationTests` passed; the latter verifies unchanged text/link content and independent bubble/transcript caches with synthetic data.
+
+The updated iOS app was installed as an upgrade. Manual review confirmed private-text bubbles, the light background and switching between both appearances. Android installation/visual review of this brand revision and post-update BLE messaging remain pending. This is partial physical acceptance; larger text, notifications, attachments and other checklist items below still require validation.
 
 ## UI acceptance checklist
 

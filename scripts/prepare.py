@@ -61,6 +61,9 @@ def configure_palette(tree: Path, platform: str) -> None:
                     raise ValueError(f"Upstream palette drift: {mode}/{field}")
             text = text[:start] + section + text[end:]
         path.write_text(text)
+        test = tree / "app/src/test/java/com/bitchat/android/ui/ChatUIUtilsTest.kt"
+        replace_exact(test, "assertEquals(Color(0xFFF5F5F5), DarkBitchatColorScheme.onSurface)",
+                      f"assertEquals(Color(0xFF{tokens['dark']['text'][1:]}), DarkBitchatColorScheme.onSurface)")
         palette = tree / "app/src/main/java/com/bitchat/android/ui/theme/BitchatPalette.kt"
         replace_exact(palette, "accentOrange = Color(0xFFFF9F0A)", f"accentOrange = Color(0xFF{tokens['dark']['accent'][1:]})")
         replace_exact(palette, "accentOrange = Color(0xFFFF9500)", f"accentOrange = Color(0xFF{tokens['light']['accent'][1:]})")
