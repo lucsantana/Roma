@@ -37,6 +37,7 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
     private var timer: Task<Void, Never>?
     private var scanTask: Task<Void, Never>?
     private var archiveKey: String?
+    private var archiveHealthy = true
 
     override init() {
         super.init()
@@ -44,9 +45,7 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         central = CBCentralManager(delegate: self, queue: .main)
         archiveKey = UserDefaults.standard.string(forKey: "roma.mesh.lastArchive")
         radioName = UserDefaults.standard.string(forKey: "roma.mesh.lastRadioName") ?? "Meshtastic"
-        if !Self.panicBlocked, let key = archiveKey, let data = UserDefaults.standard.data(forKey: key), let saved = try? JSONDecoder().decode([RadioMessage].self, from: data) {
-            messages = Array(saved.suffix(500)).map { var m = $0; if m.status == "Enviando ao rádio" { m.status = "Resultado desconhecido" }; return m }
-        }
+        if !Self.panicBlocked, let key = archiveKey { _ = loadArchive(key) }
     }
     var threads: [RadioThread] {
         Dictionary(grouping: messages, by: \.thread).compactMap { key, values in
@@ -82,9 +81,7 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         disconnect(); central.stopScan(); scanning = false; radios = []
         peripheral = radio; radio.delegate = self; radioName = radio.name ?? "Meshtastic"
         archiveKey = "roma.mesh.messages.\(radio.identifier.uuidString)"
-        if let data = UserDefaults.standard.data(forKey: archiveKey!), let saved = try? JSONDecoder().decode([RadioMessage].self, from: data) {
-            messages = Array(saved.suffix(500)).map { var m = $0; if m.status == "Enviando ao rádio" { m.status = "Resultado desconhecido" }; return m }
-        } else { messages = [] }
+        guard loadArchive(archiveKey!) else { radio.delegate = nil; peripheral = nil; state = "Desconectado"; return }
         nodes = []; channels = [:]; myNode = 0; hopLimit = 3; radioSettings = ""; error = nil; state = "Conectando"
         central.connect(radio); deadline("A conexão/configuração do rádio expirou.", seconds: 45)
     }
@@ -105,29 +102,47 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         let to: UInt32
         if thread.hasPrefix("c:") { to = UInt32.max } else if let n = UInt32(thread.dropFirst(2)), n != 0, n != myNode { to = n }
         else { error = "Destino inválido."; return }
-        let id = UInt32.random(in: 1...UInt32.max)
+        var id = UInt32.random(in: 1...UInt32.max)
+        while messages.contains(where: { $0.outgoing && $0.from == myNode && $0.packetID == id }) { id = UInt32.random(in: 1...UInt32.max) }
         do {
             let bytes = try RadioCodec.text(text, to: to, channel: channel, id: id, hopLimit: hopLimit)
             guard let p = peripheral, bytes.count <= p.maximumWriteValueLength(for: .withResponse) else {
                 error = "O limite Bluetooth deste rádio é insuficiente para a mensagem."; return
             }
             error = nil
-            messages.append(RadioMessage(id: "\(myNode):\(id)", packetID: id, from: myNode, to: to,
+            messages.append(RadioMessage(id: UUID().uuidString, packetID: id, from: myNode, to: to,
                 channel: channel, text: text, date: Date(), outgoing: true, status: "Enviando ao rádio", unread: false))
-            save(); writes.append((bytes, id)); pump()
+            guard save() else {
+                if let index = messages.firstIndex(where: { $0.packetID == id && $0.outgoing }) { messages[index].status = "Não salvo — não enviado" }
+                return
+            }
+            writes.append((bytes, id)); pump()
         } catch { self.error = "Use texto de até 200 bytes UTF‑8 e um canal configurado." }
     }
     private func deadline(_ message: String, seconds: Int) {
         timer?.cancel()
         timer = Task { try? await Task.sleep(for: .seconds(seconds)); guard !Task.isCancelled else { return }; self.error = message; self.disconnect() }
     }
-    private func save() {
-        guard !Self.panicBlocked else { return }
-        if messages.count > 500 { messages = Array(messages.suffix(500)) }
-        guard let key = archiveKey, let data = try? JSONEncoder().encode(messages) else { return }
-        UserDefaults.standard.set(key, forKey: "roma.mesh.lastArchive")
-        UserDefaults.standard.set(radioName, forKey: "roma.mesh.lastRadioName")
-        UserDefaults.standard.set(data, forKey: key)
+    private func loadArchive(_ key: String) -> Bool {
+        do {
+            messages = try RadioArchive.load(key: key, defaults: .standard).map { var m = $0; if m.status == "Enviando ao rádio" { m.status = "Resultado desconhecido" }; return m }
+            archiveHealthy = true; return true
+        } catch {
+            archiveHealthy = false; messages = []; self.error = "Histórico ilegível. Os dados foram preservados; não conecte este rádio até recuperar ou apagar o arquivo."; return false
+        }
+    }
+    @discardableResult
+    private func save() -> Bool {
+        guard !Self.panicBlocked, archiveHealthy else { return false }
+        guard let key = archiveKey else { return true }
+        do {
+            try RadioArchive.store(messages, key: key, defaults: .standard)
+            UserDefaults.standard.set(key, forKey: "roma.mesh.lastArchive")
+            UserDefaults.standard.set(radioName, forKey: "roma.mesh.lastRadioName")
+            return true
+        } catch {
+            archiveHealthy = false; self.error = "Falha ao salvar o histórico. O rádio foi desconectado para evitar novas perdas."; disconnect(); return false
+        }
     }
     private func failPending() {
         for i in messages.indices where messages[i].status == "Enviando ao rádio" { messages[i].status = "Resultado desconhecido — reenvie manualmente se necessário" }; save()
@@ -246,11 +261,10 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         }
         guard data.portnum == .textMessageApp, data.payload.count <= 233,
               let text = String(data: data.payload, encoding: .utf8), !text.isEmpty else { return }
-        let key = "\(packet.from):\(packet.id)"
-        guard !messages.contains(where: { $0.id == key }), packet.from != myNode,
+        guard !messages.suffix(500).contains(where: { $0.from == packet.from && $0.packetID == packet.id && $0.text == text }), packet.from != myNode,
               packet.to == UInt32.max || packet.to == myNode else { return }
         if !nodes.contains(where: { $0.id == packet.from }) { recordNode(packet.from, name: "") }
-        messages.append(RadioMessage(id: key, packetID: packet.id, from: packet.from, to: packet.to,
+        messages.append(RadioMessage(id: UUID().uuidString, packetID: packet.id, from: packet.from, to: packet.to,
             channel: packet.channel, text: text, date: Date(), outgoing: false, status: packet.pkiEncrypted ? "Rádio indica PKI Meshtastic" : "Recebido sem PKI; proteção depende do canal", unread: true)); save()
     }
 }

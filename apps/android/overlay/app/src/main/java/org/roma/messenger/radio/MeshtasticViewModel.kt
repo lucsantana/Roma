@@ -45,6 +45,7 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
     private var configSent = false
     private var reading = false
     private var writing = false
+    private var archiveHealthy = true
     private var archiveKey: String? = null
     private val writes = ArrayDeque<Pair<ByteArray, Int?>>()
     private var timeout: Runnable? = null
@@ -97,7 +98,8 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
             if (manager.adapter?.isEnabled != true) { error = "Ative o Bluetooth."; return }
             radioName = device.name ?: "Meshtastic"
             archiveKey = "messages.${device.address}"
-            load(); state = "Conectando"
+            if (!load()) return
+            state = "Conectando"
             gatt = device.connectGatt(getApplication(), false, callback, BluetoothDevice.TRANSPORT_LE)
             deadline("A conexão/configuração do rádio expirou.", 45)
         } catch (_: SecurityException) { fail("Permita o acesso Bluetooth ao ROMA.") }
@@ -117,11 +119,12 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
         val to = if (thread.startsWith("c:")) -1 else thread.substringAfter(':').toIntOrNull()
         if (to == null || to == 0 || to == myNode) { error = "Destino inválido."; return }
         try {
-            var id: Int; do { id = random.nextInt() } while (id == 0)
+            var id: Int; do { id = random.nextInt() } while (id == 0 || messages.any { it.outgoing && it.from == myNode && it.packetID == id })
             val bytes = RadioCodec.text(text, to, channel, id, hopLimit)
             if (bytes.size > mtu - 3) { error = "O limite Bluetooth é insuficiente para esta mensagem."; return }
-            messages = messages + RadioMessage("$myNode:$id", id, myNode, to, channel, text, System.currentTimeMillis(), true, "Enviando ao rádio", false)
-            save(); error = null; writes.addLast(bytes to id); pump()
+            messages = messages + RadioMessage(UUID.randomUUID().toString(), id, myNode, to, channel, text, System.currentTimeMillis(), true, "Enviando ao rádio", false)
+            if (!save()) { messages = messages.map { if (it.packetID == id && it.outgoing) it.copy(status = "Não salvo — não enviado") else it }; return }
+            error = null; writes.addLast(bytes to id); pump()
         } catch (_: IllegalArgumentException) { error = "Use texto de até 200 bytes UTF‑8 e um canal configurado." }
     }
     private fun pump() {
@@ -224,10 +227,9 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
                 messages = messages.map { if (it.outgoing && it.from == myNode && it.packetID == data.request_id && (packet.from == myNode || packet.from == it.to)) it.copy(status = if (reason == Routing.Error.NONE) "ACK Meshtastic recebido — não é leitura" else "Falha na rede: $reason") else it }; save()
             } else if (data.portnum == PortNum.TEXT_MESSAGE_APP && data.payload.size <= 233 && packet.from != myNode && (packet.to == -1 || packet.to == myNode)) {
                 val text = try { Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(data.payload.toByteArray())).toString() } catch (_: java.nio.charset.CharacterCodingException) { return@let }
-                val key = "${packet.from}:${packet.id}"
-                if (text.isNotEmpty() && messages.none { it.id == key }) {
+                if (text.isNotEmpty() && messages.takeLast(500).none { it.from == packet.from && it.packetID == packet.id && it.text == text }) {
                     if (nodes.none { it.number == packet.from }) recordNode(packet.from, "")
-                    messages = messages + RadioMessage(key, packet.id, packet.from, packet.to, packet.channel, text, System.currentTimeMillis(), false, if (packet.pki_encrypted) "Rádio indica PKI Meshtastic" else "Recebido sem PKI; proteção depende do canal", true); save()
+                    messages = messages + RadioMessage(UUID.randomUUID().toString(), packet.id, packet.from, packet.to, packet.channel, text, System.currentTimeMillis(), false, if (packet.pki_encrypted) "Rádio indica PKI Meshtastic" else "Recebido sem PKI; proteção depende do canal", true); save()
                 }
             }
         }
@@ -238,21 +240,24 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
         if (nodes.any { it.number == number }) nodes = nodes.map { if (it.number == number) RadioNode(number, label) else it }
         else if (nodes.size < 1000) nodes = nodes + RadioNode(number, label)
     }
-    private fun save() {
-        if (panicBlocked) return
-        if (messages.size > 500) messages = messages.takeLast(500)
-        val key = archiveKey ?: return
-        prefs.edit().putString("lastArchive", key).putString("lastRadioName", radioName).apply()
+    // shortcut: whole JSON history is loaded; migrate to paged storage before large archives.
+    private fun save(): Boolean {
+        if (panicBlocked || !archiveHealthy) return false
+        val key = archiveKey ?: return true
         val json = JSONArray()
         messages.forEach { m -> json.put(JSONObject().put("id", m.id).put("packet", m.packetID).put("from", m.from).put("to", m.to).put("channel", m.channel).put("text", m.text).put("time", m.time).put("outgoing", m.outgoing).put("status", m.status).put("unread", m.unread)) }
-        prefs.edit().putString(key, json.toString()).apply()
+        val written = prefs.edit().putString(key, json.toString()).putString("lastArchive", key).putString("lastRadioName", radioName).commit()
+        if (!written) { archiveHealthy = false; error = "Falha ao salvar o histórico. O rádio foi desconectado para evitar novas perdas."; disconnect() }
+        return written
     }
-    private fun load() {
-        messages = try {
-            val a = JSONArray(prefs.getString(archiveKey, "[]")); (maxOf(0, a.length() - 500) until a.length()).map { i ->
+    private fun load(): Boolean {
+        return try {
+            val a = JSONArray(prefs.getString(archiveKey, "[]"))
+            messages = (0 until a.length()).map { i ->
                 val o = a.getJSONObject(i); RadioMessage(o.getString("id"), o.getInt("packet"), o.getInt("from"), o.getInt("to"), o.getInt("channel"), o.getString("text"), o.getLong("time"), o.getBoolean("outgoing"), if (o.getString("status") == "Enviando ao rádio") "Resultado desconhecido" else o.getString("status"), o.getBoolean("unread"))
             }
-        } catch (_: Exception) { error = "Não foi possível carregar o histórico deste rádio."; emptyList() }
+            archiveHealthy = true; true
+        } catch (_: Exception) { archiveHealthy = false; messages = emptyList(); error = "Histórico ilegível. Os dados foram preservados; recupere ou apague o arquivo antes de conectar este rádio."; false }
     }
     override fun onCleared() { disconnect(); instances.removeAll { it.get() == null || it.get() === this }; super.onCleared() }
     companion object {

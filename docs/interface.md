@@ -41,3 +41,5 @@ The updated iOS and Android apps were installed as upgrades. An additional iOS i
 - Repeat foreground Android–iPhone BLE messaging without internet after installing the UI.
 
 Record actual results separately from successful compilation. Keep real contact names, messages, location data, device identifiers and screenshots containing them out of public artifacts; use an empty simulator or synthetic fixtures for visual review.
+
+The Meshtastic radio section is now implemented; its separate validation status and foreground limitations are recorded in [Meshtastic integration](meshtastic.md). Earlier inbox/theme validation is not evidence of physical LoRa acceptance.

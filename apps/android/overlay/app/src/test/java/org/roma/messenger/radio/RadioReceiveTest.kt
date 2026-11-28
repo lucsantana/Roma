@@ -14,6 +14,44 @@ import org.meshtastic.proto.*
 
 @RunWith(RobolectricTestRunner::class)
 class RadioReceiveTest {
+    @Test fun historyRetainsMoreThanFiveHundredMessagesAcrossSaves() {
+        val app: Application = ApplicationProvider.getApplicationContext()
+        val prefs = app.getSharedPreferences("roma_meshtastic", Context.MODE_PRIVATE)
+        val key = "messages.synthetic-retention"
+        try {
+            val json = org.json.JSONArray()
+            for (id in 1..501) json.put(org.json.JSONObject().put("id", "synthetic-$id").put("packet", id).put("from", 2).put("to", 1).put("channel", 0).put("text", "Synthetic message $id").put("time", id).put("outgoing", false).put("status", "Received").put("unread", true))
+            prefs.edit().clear().putString("lastArchive", key).putString(key, json.toString()).commit()
+            val model = MeshtasticViewModel(app)
+            assertEquals(501, model.messages.size)
+            model.markRead("n:2")
+            val reloaded = MeshtasticViewModel(app)
+            assertEquals(501, reloaded.messages.size)
+            assertEquals("Synthetic message 1", reloaded.messages.first().text)
+            assertEquals("Synthetic message 501", reloaded.messages.last().text)
+            assertTrue(reloaded.messages.none { it.unread })
+        } finally {
+            MeshtasticViewModel.clearForPanic(app); MeshtasticViewModel.resumeAfterPanic()
+            prefs.edit().clear().commit()
+        }
+    }
+    @Test fun corruptHistoryCannotBeSilentlyOverwritten() {
+        val app: Application = ApplicationProvider.getApplicationContext()
+        val prefs = app.getSharedPreferences("roma_meshtastic", Context.MODE_PRIVATE)
+        val key = "messages.synthetic-corrupt"
+        val raw = "invalid synthetic JSON"
+        try {
+            prefs.edit().clear().putString("lastArchive", key).putString(key, raw).commit()
+            val model = MeshtasticViewModel(app)
+            assertNotNull(model.error)
+            model.markRead("n:2")
+            model.disconnect()
+            assertEquals(raw, prefs.getString(key, null))
+        } finally {
+            MeshtasticViewModel.clearForPanic(app); MeshtasticViewModel.resumeAfterPanic()
+            prefs.edit().clear().commit()
+        }
+    }
     @Test fun routingStatusMustMatchTheLocalSenderAndRemoteDestination() {
         val app: Application = ApplicationProvider.getApplicationContext()
         val prefs = app.getSharedPreferences("roma_meshtastic", Context.MODE_PRIVATE)

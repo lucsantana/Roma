@@ -39,6 +39,30 @@ struct RadioCodecTests {
 
 @MainActor
 struct RadioArchiveTests {
+    @Test func historyRetainsMoreThanFiveHundredMessages() throws {
+        let name = "RomaRadioRetentionTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let messages = (1...501).map { id in
+            RadioMessage(id: "synthetic-\(id)", packetID: UInt32(id), from: 2, to: 1,
+                channel: 0, text: "Synthetic message \(id)", date: Date(timeIntervalSince1970: Double(id)),
+                outgoing: false, status: "Received", unread: true)
+        }
+        try RadioArchive.store(messages, key: "roma.mesh.messages.synthetic", defaults: defaults)
+        let loaded = try RadioArchive.load(key: "roma.mesh.messages.synthetic", defaults: defaults)
+        #expect(loaded.count == 501)
+        #expect(loaded.first?.text == "Synthetic message 1")
+        #expect(loaded.last?.text == "Synthetic message 501")
+    }
+    @Test func corruptHistoryThrowsWithoutReplacingTheArchive() throws {
+        let name = "RomaRadioCorruptTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let raw = Foundation.Data("invalid synthetic JSON".utf8)
+        defaults.set(raw, forKey: "roma.mesh.messages.synthetic")
+        #expect(throws: (any Error).self) { try RadioArchive.load(key: "roma.mesh.messages.synthetic", defaults: defaults) }
+        #expect(defaults.data(forKey: "roma.mesh.messages.synthetic") == raw)
+    }
     @Test func panicErasesEveryRadioArchiveButKeepsUnrelatedPreferences() throws {
         let name = "RomaRadioArchiveTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
@@ -64,5 +88,6 @@ struct RadioArchiveFailureTests {
         defer { defaults.removePersistentDomain(forName: name) }
         defaults.set("synthetic", forKey: "roma.mesh.lastArchive")
         #expect(throws: CocoaError.self) { try RadioArchive.erase(defaults: defaults) }
+        #expect(throws: CocoaError.self) { try RadioArchive.store([], key: "roma.mesh.messages.synthetic", defaults: defaults) }
     }
 }
