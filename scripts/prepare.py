@@ -31,13 +31,51 @@ def replace_exact(path: Path, old: str, new: str, count: int = 1) -> None:
     path.write_text(text.replace(old, new))
 
 
+def configure_palette(tree: Path, platform: str) -> None:
+    tokens = json.loads((ROOT / "design/palette.json").read_text())
+    if platform == "ios":
+        source = "// Generated from design/palette.json by scripts/prepare.py.\nimport SwiftUI\n\nenum RomaPalette {\n"
+        for role in tokens["light"]:
+            values = []
+            for mode in ("dark", "light"):
+                color = tokens[mode][role].lstrip("#")
+                rgb = [int(color[i:i+2], 16) / 255 for i in (0, 2, 4)]
+                values.append("Color(red: %.6f, green: %.6f, blue: %.6f)" % tuple(rgb))
+            source += f"    static func {role}(_ scheme: ColorScheme) -> Color {{ scheme == .dark ? {values[0]} : {values[1]} }}\n"
+        path = tree / "bitchat/Roma/RomaPalette.swift"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source + "}\n")
+    else:
+        path = tree / "app/src/main/java/com/bitchat/android/ui/theme/Theme.kt"
+        text = path.read_text()
+        for mode in ("dark", "light"):
+            start = text.index(f"internal val {mode.title()}BitchatColorScheme")
+            end = text.index("\n)", start)
+            section = text[start:end]
+            roles = {"primary": "accent", "background": "background", "onBackground": "text", "surface": "surface",
+                     "onSurface": "text", "surfaceVariant": "surfaceVariant", "onSurfaceVariant": "muted", "outlineVariant": "divider"}
+            for field, role in roles.items():
+                section, count = re.subn(rf"(    {field} = )Color\(0xFF[A-Fa-f0-9]{{6}}\)",
+                                        rf"\g<1>Color(0xFF{tokens[mode][role][1:]})", section)
+                if count != 1:
+                    raise ValueError(f"Upstream palette drift: {mode}/{field}")
+            text = text[:start] + section + text[end:]
+        path.write_text(text)
+        palette = tree / "app/src/main/java/com/bitchat/android/ui/theme/BitchatPalette.kt"
+        replace_exact(palette, "accentOrange = Color(0xFFFF9F0A)", f"accentOrange = Color(0xFF{tokens['dark']['accent'][1:]})")
+        replace_exact(palette, "accentOrange = Color(0xFFFF9500)", f"accentOrange = Color(0xFF{tokens['light']['accent'][1:]})")
+
+
 def configure_android(tree: Path) -> None:
+    configure_palette(tree, "android")
     replace_exact(tree / "app/build.gradle.kts", 'applicationId = "com.bitchat.droid"', f'applicationId = "{APP_ID}"')
     replace_exact(tree / "app/build.gradle.kts", 'versionName = "2.0.3"', 'versionName = "0.1.0-dev"')
     main = tree / "app/src/main"
     replace_exact(main / "java/com/bitchat/android/MainActivity.kt",
                   "ChatScreen(viewModel = chatViewModel)",
                   "org.roma.messenger.RomaRoot(viewModel = chatViewModel) { ChatScreen(viewModel = chatViewModel) }")
+    preference = main / "java/com/bitchat/android/ui/theme/ThemePreference.kt"
+    replace_exact(preference, "ThemePreference.System", "ThemePreference.Light", 3)
     for path in (main / "res").glob("values*/strings.xml"):
         text = path.read_text()
         text = re.sub(r'(<string name="app_name"[^>]*>).*?(</string>)', r'\g<1>ROMA Dev\2', text)
@@ -73,6 +111,37 @@ def configure_ios_ble_discovery(tree: Path) -> None:
                   '    static let serviceUUID = CBUUID(string: "F47B5E2D-4A9E-4C5A-9B3F-8E1D2C3A4B5C") // mainnet\n')
 
 
+def configure_ios_presentation(tree: Path) -> None:
+    theme = tree / "bitchat/Utils/Theme.swift"
+    replace_exact(theme, 'case .liquidGlass: return "app_info.appearance.liquid_glass"',
+                  'case .liquidGlass: return "ROMA"')
+    replace_exact(theme, 'self == .liquidGlass', 'false')
+    replace_exact(theme, 'background: systemBackground,',
+                  'background: RomaPalette.background(colorScheme),')
+    replace_exact(theme, '            accent: .blue,',
+                  '            accent: RomaPalette.accent(colorScheme),')
+    # Resolve flat surfaces for both appearances rather than using the glass gradient.
+    replace_exact(theme, 'static func liquidGlass(_: ColorScheme)', 'static func liquidGlass(_ colorScheme: ColorScheme)')
+    formatter = tree / "bitchat/ViewModels/ChatMessageFormatter.swift"
+    replace_exact(formatter, 'func formatMessageAsText(_ message: BitchatMessage, colorScheme: ColorScheme, theme: AppTheme = .matrix) -> AttributedString {\n        let design = theme.bodyFontDesign\n        let isSelf:',
+                  'func formatMessageAsText(_ message: BitchatMessage, colorScheme: ColorScheme, theme: AppTheme = .matrix) -> AttributedString {\n        let bubble = message.isPrivate && theme == .liquidGlass\n'
+                  '        let design = theme.bodyFontDesign\n        let isSelf:')
+    replace_exact(formatter, 'let cacheVariant = theme.formatCacheVariant + (isVerifiedSender ? "-vf" : "")',
+                  'let cacheVariant = theme.formatCacheVariant + (bubble ? "bubble:" : "") + (isVerifiedSender ? "-vf" : "")')
+    replace_exact(formatter, 'var result = AttributedString()\n        let baseColor: Color = isSelf ? .orange : peerColor(for: message, isDark: isDark)',
+                  'var result = AttributedString()\n        let baseColor: Color = bubble ? .primary : (isSelf ? .orange : peerColor(for: message, isDark: isDark))')
+    replace_exact(formatter, '            let (baseName, suffix) = message.sender.splitSuffix()',
+                  '            if !bubble {\n            let (baseName, suffix) = message.sender.splitSuffix()')
+    replace_exact(formatter, '            let content = message.content\n            let nsContent',
+                  '            }\n            let content = message.content\n            let nsContent')
+    old = '            result.append(timestamp.mergingAttributes(timestampStyle))\n        } else {'
+    replace_exact(formatter, old,
+                  '            if !bubble { result.append(timestamp.mergingAttributes(timestampStyle)) }\n        } else {')
+    # Text styling stays in the upstream parser, including links, mentions and payment tokens.
+    replace_exact(formatter, 'plainStyle.font = isSelf\n', 'plainStyle.font = isSelf && !bubble\n')
+    replace_exact(formatter, 'remainingStyle.font = isSelf\n', 'remainingStyle.font = isSelf && !bubble\n')
+
+
 def configure_ios(tree: Path) -> None:
     configure_ios_ble_discovery(tree)
     replace_exact(tree / "bitchat/BitchatApp.swift", "            ContentView()",
@@ -81,6 +150,8 @@ def configure_ios(tree: Path) -> None:
                   "private var appThemeRawValue = AppTheme.liquidGlass.rawValue")
     replace_exact(tree / "bitchat/BitchatApp.swift", "AppTheme(rawValue: appThemeRawValue) ?? .matrix",
                   "AppTheme(rawValue: appThemeRawValue) ?? .liquidGlass")
+    configure_ios_presentation(tree)
+    configure_palette(tree, "ios")
     config = tree / "Configs/Release.xcconfig"
     replace_exact(config, "PRODUCT_BUNDLE_IDENTIFIER = chat.bitchat", f"PRODUCT_BUNDLE_IDENTIFIER = {APP_ID}")
     replace_exact(config, "APP_GROUP_ID = group.chat.bitchat", f"APP_GROUP_ID = group.{APP_ID}")
@@ -144,6 +215,7 @@ def prepare(platform: str, offline: bool = False) -> Path:
         manifest = {
             "schema": 1, "platform": platform, "upstream": entry,
             "lock_sha256": hashlib.sha256(lock_bytes).hexdigest(),
+            "palette_sha256": hashlib.sha256((ROOT / "design/palette.json").read_bytes()).hexdigest(),
             "prepare_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             "overlay_sha256": {
                 str(path.relative_to(overlay)): hashlib.sha256(path.read_bytes()).hexdigest()

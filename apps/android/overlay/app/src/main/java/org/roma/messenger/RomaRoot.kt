@@ -21,6 +21,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
+import com.bitchat.android.ui.theme.DarkBitchatColorScheme
+import com.bitchat.android.ui.theme.LightBitchatColorScheme
+import com.bitchat.android.ui.theme.ThemePreference
+import com.bitchat.android.ui.theme.ThemePreferenceManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,15 +52,10 @@ fun RomaRoot(viewModel: ChatViewModel, content: @Composable () -> Unit) {
     val names by viewModel.peerNicknames.collectAsStateWithLifecycle()
     val activeSheet by viewModel.privateChatSheetPeer.collectAsStateWithLifecycle()
     val selectedPeer by viewModel.selectedPrivateChatPeer.collectAsStateWithLifecycle()
-    val colors = if (isSystemInDarkTheme()) darkColorScheme(
-        primary = Color(0xFF71D8BC), background = Color(0xFF101B20), surface = Color(0xFF16242A),
-        surfaceVariant = Color(0xFF23343A), onSurface = Color(0xFFE8F0F2), onSurfaceVariant = Color(0xFFA6B9BF),
-        outlineVariant = Color(0xFF2C3D43),
-    ) else lightColorScheme(
-        primary = Color(0xFF167D67), background = Color(0xFFF5F8F8), surface = Color.White,
-        surfaceVariant = Color(0xFFEDF3F3), onSurface = Color(0xFF162C36), onSurfaceVariant = Color(0xFF657B85),
-        outlineVariant = Color(0xFFE7EEEE),
-    )
+    val context = LocalContext.current
+    val theme by ThemePreferenceManager.themeFlow.collectAsStateWithLifecycle()
+    val dark = theme == ThemePreference.Dark || (theme == ThemePreference.System && isSystemInDarkTheme())
+    val colors = if (dark) DarkBitchatColorScheme else LightBitchatColorScheme
     fun openConversation(id: String) {
         showPeople = false
         returnToInbox = true
@@ -88,6 +88,9 @@ fun RomaRoot(viewModel: ChatViewModel, content: @Composable () -> Unit) {
                             style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                         Text(stringResource(when (network) { RomaNetwork.ROMA -> R.string.roma_all_networks; RomaNetwork.BITCHAT -> R.string.roma_bluetooth_network; RomaNetwork.MESHTASTIC -> R.string.roma_lora_network }),
                             style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    }
+                    IconButton(onClick = { ThemePreferenceManager.set(context, if (dark) ThemePreference.Light else ThemePreference.Dark) }) {
+                        Icon(if (dark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, stringResource(if (dark) R.string.roma_light_theme else R.string.roma_dark_theme))
                     }
                     if (network != RomaNetwork.MESHTASTIC) FilledTonalIconButton(onClick = { showPeople = true }, shape = CircleShape) {
                         Icon(Icons.Outlined.Edit, stringResource(R.string.roma_new_conversation))

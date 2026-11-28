@@ -24,6 +24,8 @@ The [network interface](docs/interface.md) adds a unified ROMA inbox with source
 
 This is not yet the complete Roma messenger. Roma-specific identity/history, a fully redesigned conversation screen, Meshtastic support and the BLE–LoRa bridge are not implemented. Cross-network delivery and encryption must not be assumed.
 
+The [visual identity](docs/visual-identity.md) defines the logo-derived palette shared by Android and iOS.
+
 ## Get started
 
 ```sh

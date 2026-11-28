@@ -28,4 +28,6 @@
     <string name="roma_done">Concluir</string>
     <string name="roma_attachment">Anexo</string>
     <string name="roma_group">Grupo</string>
+    <string name="roma_light_theme">Usar tema claro</string>
+    <string name="roma_dark_theme">Usar tema escuro</string>
 </resources>

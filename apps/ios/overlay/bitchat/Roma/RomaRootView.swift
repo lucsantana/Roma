@@ -85,6 +85,7 @@ struct RomaRootView<Content: View>: View {
     @EnvironmentObject private var peers: PeerListModel
     @EnvironmentObject private var conversation: PrivateConversationModel
     @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("romaDarkAppearance") private var darkAppearance = false
     @State private var network = RomaNetwork.roma
     @State private var workspace = false
     @State private var returnToInbox = false
@@ -99,9 +100,9 @@ struct RomaRootView<Content: View>: View {
         self.content = content()
     }
 
-    private var accent: Color { colorScheme == .dark ? Color(red: 0.44, green: 0.85, blue: 0.74) : Color(red: 0.086, green: 0.49, blue: 0.40) }
-    private var background: Color { colorScheme == .dark ? Color(red: 0.063, green: 0.106, blue: 0.125) : Color(red: 0.96, green: 0.975, blue: 0.975) }
-    private var surface: Color { colorScheme == .dark ? Color(red: 0.086, green: 0.14, blue: 0.165) : .white }
+    private var accent: Color { RomaPalette.accent(colorScheme) }
+    private var background: Color { RomaPalette.background(colorScheme) }
+    private var surface: Color { RomaPalette.surface(colorScheme) }
     private var nearby: [MeshPeerRow] { peers.meshRows.filter { !$0.isMe && !$0.isBlocked && ($0.isConnected || $0.isReachable) } }
     private var visibleRows: [RomaInboxRow] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -149,6 +150,7 @@ struct RomaRootView<Content: View>: View {
             }.background(surface)
         }
         .background(background).tint(accent)
+        .preferredColorScheme(darkAppearance ? .dark : .light)
         .onChange(of: conversation.selectedPeerID) { peer in
             if peer != nil { workspace = true }
             else if returnToInbox { workspace = false; returnToInbox = false }
@@ -165,6 +167,10 @@ struct RomaRootView<Content: View>: View {
                 Text(romaText(network.subtitle)).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer(minLength: 12)
+            Button { darkAppearance.toggle() } label: {
+                Image(systemName: darkAppearance ? "sun.max" : "moon")
+                    .font(.title3).frame(width: 44, height: 44)
+            }.buttonStyle(.plain).accessibilityLabel(romaText(darkAppearance ? "roma_light_theme" : "roma_dark_theme"))
             if network != .meshtastic {
                 Button { showPeople = true } label: {
                     Image(systemName: "square.and.pencil").font(.title3)

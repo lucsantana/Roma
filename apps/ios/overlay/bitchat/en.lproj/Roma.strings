@@ -27,3 +27,5 @@
 "roma_done" = "Done";
 "roma_attachment" = "Attachment";
 "roma_group" = "Group";
+"roma_light_theme" = "Use light appearance";
+"roma_dark_theme" = "Use dark appearance";

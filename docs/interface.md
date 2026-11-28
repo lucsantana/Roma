@@ -10,7 +10,7 @@ The main **ROMA** section is a unified inbox. It aggregates existing private con
 
 Currently all integrated conversations belong to Bitchat, so Roma and Bitchat inbox contents overlap. New network adapters must supply an explicit source label before their conversations can be aggregated. Do not infer network, identity verification or Roma membership from a nickname.
 
-The shell uses system typography, generous touch targets, rounded search and filter controls, muted surfaces and a green accent. Both light and dark system appearances are supported, with Portuguese and English text. Existing iOS appearance preferences are retained; the default for new preferences uses the upstream system-font theme.
+The shell uses system typography, generous touch targets, rounded search and filter controls, muted surfaces and the logo-derived orange palette. Light appearance is the default, with a persistent dark option, with Portuguese and English text. The iOS ROMA presentation uses flat surfaces and private-text bubbles, retaining rich-text interactions and delivery details. See the [visual identity specification](visual-identity.md) for shared colors and usage rules.
 
 ## Integration boundaries
 
