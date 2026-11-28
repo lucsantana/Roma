@@ -19,7 +19,7 @@ struct MeshtasticPane: View {
                 Spacer()
                 if radio.ready || radio.state == "Conectando" || radio.state == "Carregando configuração" {
                     Button("Desconectar") { radio.disconnect(); selected = nil }
-                } else { Button(radio.scanning ? "Buscando…" : "Buscar rádio") { radio.scan() }.disabled(radio.scanning) }
+                } else { Button(radio.scanning ? "Buscando…" : "Buscar rádio") { selected = nil; draft = ""; radio.scan() }.disabled(radio.scanning) }
             }.padding(.horizontal, 20)
             if let error = radio.error { Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal, 20).accessibilityLabel("Erro: \(error)") }
             if let selected {

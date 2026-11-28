@@ -26,8 +26,9 @@ fun MeshtasticPane(radio: MeshtasticViewModel) {
     var draft by rememberSaveable { mutableStateOf("") }
     var channel by rememberSaveable { mutableIntStateOf(0) }
     val colors = MaterialTheme.colorScheme
+    fun openThread(id: String) { selected = id; draft = ""; radio.markRead(id) }
     LaunchedEffect(radio.requestedThread) {
-        radio.requestedThread?.let { selected = it; radio.markRead(it); radio.requestedThread = null }
+        radio.requestedThread?.let { openThread(it); radio.requestedThread = null }
     }
     LaunchedEffect(radio.channels) { if (channel !in radio.channels) channel = radio.channels.keys.minOrNull() ?: 0 }
     LaunchedEffect(radio.messages.lastOrNull()?.id, selected) { selected?.let(radio::markRead) }
@@ -35,7 +36,7 @@ fun MeshtasticPane(radio: MeshtasticViewModel) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text(radio.radioName, style = MaterialTheme.typography.titleMedium); Text(radio.state, style = MaterialTheme.typography.bodySmall) }
             if (radio.ready || radio.state == "Conectando" || radio.state == "Carregando configuração") TextButton(onClick = { radio.disconnect(); selected = null }) { Text("Desconectar") }
-            else TextButton(onClick = radio::scan, enabled = !radio.scanning) { Text(if (radio.scanning) "Buscando…" else "Buscar rádio") }
+            else TextButton(onClick = { selected = null; draft = ""; radio.scan() }, enabled = !radio.scanning) { Text(if (radio.scanning) "Buscando…" else "Buscar rádio") }
         }
         radio.error?.let { Text(it, Modifier.padding(horizontal = 20.dp), color = colors.error, style = MaterialTheme.typography.bodySmall) }
         val thread = selected
@@ -74,16 +75,16 @@ fun MeshtasticPane(radio: MeshtasticViewModel) {
                     }
                     item { Text("Canais", style = MaterialTheme.typography.titleMedium) }
                     items(radio.channels.keys.sorted(), key = { "channel:$it" }) { index ->
-                        TextButton(onClick = { selected = "c:$index"; radio.markRead("c:$index") }) { Text("# ${radio.channels[index]}") }
+                        TextButton(onClick = { openThread("c:$index") }) { Text("# ${radio.channels[index]}") }
                     }
                     item { Text("Nós da rede", style = MaterialTheme.typography.titleMedium) }
                     items(radio.nodes, key = { "node:${it.number}" }) { node ->
-                        TextButton(onClick = { selected = "n:${node.number}"; radio.markRead(selected!!) }) { Text(node.name) }
+                        TextButton(onClick = { openThread("n:${node.number}") }) { Text(node.name) }
                     }
                 }
                 if (radio.threads.isNotEmpty()) item { Text("Conversas Meshtastic", style = MaterialTheme.typography.titleMedium) }
                 items(radio.threads, key = { "thread:${it.id}" }) { item ->
-                    TextButton(onClick = { selected = item.id; radio.markRead(item.id) }) {
+                    TextButton(onClick = { openThread(item.id) }) {
                         Column(Modifier.fillMaxWidth()) { Text(item.name); Text(item.last.text, maxLines = 1, color = colors.onSurfaceVariant); Text("Meshtastic", style = MaterialTheme.typography.labelSmall) }
                     }
                 }
