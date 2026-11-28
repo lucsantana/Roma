@@ -33,9 +33,9 @@ References: [official client API](https://meshtastic.org/docs/development/device
 
 ## Automated validation
 
-Code revision `9536995` passed [source integration, Android app/unit tests and iOS simulator compilation](https://github.com/lucsantana/Roma/actions/runs/46100569565). Ten Python checks cover generation safety, preserved Bitchat protocol/license bytes, palette contrast and unchanged existing dependency checksums/trust rules. Local iOS protocol/privacy/presentation tests and an unsigned device build also passed.
+Code revision `3ea822a` passed [source integration, Android app/unit tests and iOS simulator compilation](https://github.com/lucsantana/Roma/actions/runs/46102080130). Ten Python checks cover generation safety, preserved Bitchat protocol/license bytes, palette contrast and unchanged existing dependency checksums/trust rules. Ten selected local iOS protocol/archive/presentation tests and an unsigned device build also passed.
 
-Native tests cover the configuration field, UTF-8 limits and high-bit IDs, channel/direct addressing, explicit PKI intent, malformed/unknown fields, live node updates, duplicate suppression, unread changes, ACK correlation, multi-session panic cleanup, storage-failure reporting, retention beyond 500 messages and corrupt-archive preservation. These are synthetic tests; they do not establish physical Bluetooth pairing, LoRa delivery, radio compatibility or background reliability. Physical iOS installation and radio acceptance remain pending.
+Native tests cover the configuration field, UTF-8 limits and high-bit IDs, channel/direct addressing, explicit PKI intent, malformed/unknown fields, live node updates, duplicate suppression, unread changes, ACK correlation, multi-session panic cleanup, storage-failure reporting, retention beyond 500 messages and corrupt-archive preservation. These are synthetic tests; they do not establish physical Bluetooth pairing, LoRa delivery, radio compatibility or background reliability. Physical Android/iOS installation of this milestone and radio acceptance remain pending.
 
 ## First physical acceptance test
 
