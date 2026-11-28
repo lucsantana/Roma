@@ -24,7 +24,7 @@ object RadioCodec {
         return ToRadio.build {
             packet = MeshPacket.build {
                 this.to = to; this.channel = channel; this.id = id; decoded = data
-                hop_limit = hopLimit; want_ack = to != -1; priority = MeshPacket.Priority.RELIABLE
+                hop_limit = hopLimit; want_ack = to != -1; pki_encrypted = to != -1; priority = MeshPacket.Priority.RELIABLE
             }
         }.encode()
     }

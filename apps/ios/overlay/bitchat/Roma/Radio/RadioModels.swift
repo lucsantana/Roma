@@ -32,7 +32,7 @@ enum RadioCodec {
               value.utf8.count <= textLimit, channel < 8, id != 0, hopLimit <= 7 else { throw RadioError.invalidMessage }
         var data = DataMessage(); data.portnum = .textMessageApp; data.payload = Foundation.Data(value.utf8)
         var packet = MeshPacket(); packet.to = to; packet.channel = channel; packet.id = id
-        packet.decoded = data; packet.wantAck = to != UInt32.max; packet.priority = .reliable; packet.hopLimit = hopLimit
+        packet.decoded = data; packet.wantAck = to != UInt32.max; packet.pkiEncrypted = to != UInt32.max; packet.priority = .reliable; packet.hopLimit = hopLimit
         var frame = ToRadio(); frame.packet = packet
         return try frame.serializedData()
     }

@@ -75,6 +75,7 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
     }
     func connect(_ radio: CBPeripheral) {
         guard !Self.panicBlocked else { error = "Limpeza de dados pendente."; return }
+        guard central.state == .poweredOn else { error = "Ative o Bluetooth."; return }
         disconnect(); central.stopScan(); scanning = false; radios = []
         peripheral = radio; radio.delegate = self; radioName = radio.name ?? "Meshtastic"
         archiveKey = "roma.mesh.messages.\(radio.identifier.uuidString)"

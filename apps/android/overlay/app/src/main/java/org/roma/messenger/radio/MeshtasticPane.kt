@@ -65,7 +65,7 @@ fun MeshtasticPane(radio: MeshtasticViewModel) {
         } else {
             LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (radio.radios.isNotEmpty()) item { Text("Rádios Bluetooth", style = MaterialTheme.typography.titleMedium) }
-                items(radio.radios, key = { it.address }) { device -> TextButton(onClick = { radio.connect(device) }) { Text(device.name ?: "Meshtastic") } }
+                items(radio.radios, key = { it.address }) { device -> TextButton(onClick = { radio.connect(device) }) { Text(runCatching { device.name }.getOrNull() ?: "Meshtastic") } }
                 if (radio.ready) {
                     item { Text(radio.radioSettings, style = MaterialTheme.typography.bodySmall) }
                     item { Text("Canal para mensagens individuais", style = MaterialTheme.typography.labelLarge) }
@@ -88,7 +88,7 @@ fun MeshtasticPane(radio: MeshtasticViewModel) {
                     }
                 }
                 item { Text("Conecte um rádio com firmware Meshtastic e aceite o pareamento Bluetooth se solicitado. Para conversar por LoRa, os rádios precisam de configurações compatíveis e antenas adequadas.", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
-                item { Text("A proteção depende das configurações Meshtastic do rádio. Envio ao rádio, ACK da rede e leitura são estados diferentes. Esta integração não faz ponte automática com o Bitchat.", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
+                item { Text("Mensagens individuais exigem PKI Meshtastic; se faltarem chaves, o envio falha. Canais usam a proteção configurada no rádio. Envio ao rádio, ACK da rede e leitura são estados diferentes. Esta integração não faz ponte automática com o Bitchat.", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
             }
         }
     }

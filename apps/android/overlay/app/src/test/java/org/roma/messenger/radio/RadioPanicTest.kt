@@ -10,6 +10,18 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class RadioPanicTest {
+    @Test fun failedStorageCommitDoesNotReportSuccessfulPanic() {
+        val context = org.mockito.Mockito.mock(Context::class.java)
+        val prefs = org.mockito.Mockito.mock(android.content.SharedPreferences::class.java)
+        val editor = org.mockito.Mockito.mock(android.content.SharedPreferences.Editor::class.java)
+        org.mockito.Mockito.`when`(context.getSharedPreferences("roma_meshtastic", Context.MODE_PRIVATE)).thenReturn(prefs)
+        org.mockito.Mockito.`when`(prefs.edit()).thenReturn(editor)
+        org.mockito.Mockito.`when`(editor.putBoolean("panicPending", true)).thenReturn(editor)
+        org.mockito.Mockito.`when`(editor.clear()).thenReturn(editor)
+        org.mockito.Mockito.`when`(editor.commit()).thenReturn(false)
+        try { assertFalse(MeshtasticViewModel.clearForPanic(context)) }
+        finally { MeshtasticViewModel.resumeAfterPanic() }
+    }
     @Test fun panicClearsEveryRadioArchiveAndKeepsOtherPreferences() {
         val context: Context = ApplicationProvider.getApplicationContext()
         val radio = context.getSharedPreferences("roma_meshtastic", Context.MODE_PRIVATE)

@@ -18,9 +18,12 @@ class RadioCodecTest {
         assertEquals(2, packet.channel)
         assertEquals(123, packet.id)
         assertTrue(packet.want_ack)
+        assertTrue(packet.pki_encrypted)
         assertEquals(PortNum.TEXT_MESSAGE_APP, packet.decoded!!.portnum)
         assertEquals("Olá 👋", packet.decoded!!.payload.utf8())
-        assertFalse(ToRadio.ADAPTER.decode(RadioCodec.text("canal", -1, 0, 1)).packet!!.want_ack)
+        val broadcast = ToRadio.ADAPTER.decode(RadioCodec.text("canal", -1, 0, 1)).packet!!
+        assertFalse(broadcast.want_ack)
+        assertFalse(broadcast.pki_encrypted)
     }
     @Test fun unsignedNodeAndPacketIdentifiersKeepAllBits() {
         val packet = ToRadio.ADAPTER.decode(RadioCodec.text("bits", Int.MIN_VALUE, 0, -1)).packet!!

@@ -78,10 +78,10 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
             if (manager.adapter?.isEnabled != true) { error = "Ative o Bluetooth."; return }
             if (gatt != null) return
             stopScan(); radios = emptyList(); error = null; scanning = true; state = "Buscando rádios"
-            val scanner = manager.adapter?.bluetoothLeScanner ?: run { scanning = false; error = "Bluetooth indisponível."; return }
+            val scanner = manager.adapter?.bluetoothLeScanner ?: run { scanning = false; state = "Desconectado"; error = "Bluetooth indisponível."; return }
             scanner.startScan(listOf(ScanFilter.Builder().setServiceUuid(android.os.ParcelUuid(SERVICE)).build()), ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scanCallback)
             scanTimeout = Runnable { stopScan(); state = "Selecione um rádio" }.also { main.postDelayed(it, 15_000) }
-        } catch (_: SecurityException) { scanning = false; error = "Permita Bluetooth/dispositivos próximos nas configurações do ROMA." }
+        } catch (_: SecurityException) { scanning = false; state = "Desconectado"; error = "Permita Bluetooth/dispositivos próximos nas configurações do ROMA." }
     }
     private fun stopScan() {
         scanTimeout?.let(main::removeCallbacks); scanTimeout = null
@@ -92,6 +92,7 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
         if (panicBlocked) { error = "Limpeza de dados pendente."; return }
         disconnect(); stopScan(); nodes = emptyList(); channels = emptyMap(); myNode = 0; mtu = 23; hopLimit = 3; radioSettings = ""; error = null
         try {
+            if (manager.adapter?.isEnabled != true) { error = "Ative o Bluetooth."; return }
             radioName = device.name ?: "Meshtastic"
             archiveKey = "messages.${device.address}"
             load(); state = "Conectando"
@@ -139,7 +140,7 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
     }
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(type: Int, result: ScanResult) { main.post { if (scanning && radios.none { it.address == result.device.address }) radios = radios + result.device } }
-        override fun onScanFailed(code: Int) { main.post { stopScan(); error = "Busca Bluetooth indisponível ($code). Tente novamente." } }
+        override fun onScanFailed(code: Int) { main.post { stopScan(); state = "Desconectado"; error = "Busca Bluetooth indisponível ($code). Tente novamente." } }
     }
     private val callback = object : BluetoothGattCallback() {
         private fun active(current: BluetoothGatt, action: () -> Unit) { main.post { if (gatt === current) try { action() } catch (_: SecurityException) { fail("Permissão Bluetooth removida.") } } }

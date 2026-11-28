@@ -13,11 +13,11 @@ struct RadioCodecTests {
         let bytes = try RadioCodec.text("Olá 👋", to: 0x12345678, channel: 2, id: 123)
         let packet = try ToRadio(serializedBytes: bytes).packet
         #expect(packet.to == 0x12345678 && packet.channel == 2 && packet.id == 123)
-        #expect(packet.wantAck)
+        #expect(packet.wantAck && packet.pkiEncrypted)
         #expect(packet.decoded.portnum == .textMessageApp)
         #expect(String(data: packet.decoded.payload, encoding: .utf8) == "Olá 👋")
         let broadcast = try ToRadio(serializedBytes: RadioCodec.text("canal", to: .max, channel: 0, id: 1))
-        #expect(!broadcast.packet.wantAck)
+        #expect(!broadcast.packet.wantAck && !broadcast.packet.pkiEncrypted)
     }
     @Test func highBitIdentifiersKeepAllBits() throws {
         let packet = try ToRadio(serializedBytes: RadioCodec.text("bits", to: 0x80000000, channel: 0, id: .max)).packet
@@ -50,5 +50,19 @@ struct RadioArchiveTests {
         #expect(defaults.data(forKey: "roma.mesh.messages.synthetic") == nil)
         #expect(defaults.string(forKey: "roma.mesh.lastArchive") == nil)
         #expect(defaults.bool(forKey: "romaDarkAppearance"))
+    }
+}
+
+private final class RadioFailingDefaults: UserDefaults, @unchecked Sendable {
+    override func synchronize() -> Bool { false }
+}
+@MainActor
+struct RadioArchiveFailureTests {
+    @Test func failedStorageFlushIsSurfaced() throws {
+        let name = "RomaRadioFailureTests.\(UUID().uuidString)"
+        let defaults = RadioFailingDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set("synthetic", forKey: "roma.mesh.lastArchive")
+        #expect(throws: CocoaError.self) { try RadioArchive.erase(defaults: defaults) }
     }
 }
