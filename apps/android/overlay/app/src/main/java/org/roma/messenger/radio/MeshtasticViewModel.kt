@@ -208,7 +208,7 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
             radioSettings = "Região: ${lora.region} · Saltos: $hopLimit"
         }
         frame.queueStatus?.let { queue ->
-            if (queue.res != 0) { messages = messages.map { if (it.outgoing && it.packetID == queue.mesh_packet_id) it.copy(status = "Rádio recusou a mensagem (fila ocupada)") else it }; save() }
+            if (queue.res != 0) { messages = messages.map { if (it.outgoing && it.from == myNode && it.packetID == queue.mesh_packet_id) it.copy(status = "Rádio recusou a mensagem (fila ocupada)") else it }; save() }
         }
         frame.packet?.let { packet ->
             val data = packet.decoded ?: return@let
@@ -219,7 +219,7 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
             if (data.portnum == PortNum.ROUTING_APP && data.request_id != 0) {
                 val routing = try { Routing.ADAPTER.decode(data.payload) } catch (_: Exception) { return@let }
                 val reason = routing.error_reason ?: return@let
-                messages = messages.map { if (it.outgoing && it.packetID == data.request_id) it.copy(status = if (reason == Routing.Error.NONE) "ACK Meshtastic recebido — não é leitura" else "Falha na rede: $reason") else it }; save()
+                messages = messages.map { if (it.outgoing && it.from == myNode && it.packetID == data.request_id && (packet.from == myNode || packet.from == it.to)) it.copy(status = if (reason == Routing.Error.NONE) "ACK Meshtastic recebido — não é leitura" else "Falha na rede: $reason") else it }; save()
             } else if (data.portnum == PortNum.TEXT_MESSAGE_APP && data.payload.size <= 233 && packet.from != myNode && (packet.to == -1 || packet.to == myNode)) {
                 val text = try { Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(data.payload.toByteArray())).toString() } catch (_: java.nio.charset.CharacterCodingException) { return@let }
                 val key = "${packet.from}:${packet.id}"

@@ -215,7 +215,7 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
                 radioSettings = "Região: \(lora.region) · Saltos: \(hopLimit)"
             }
         case .queueStatus(let queue):
-            if queue.res != 0, let index = messages.firstIndex(where: { $0.outgoing && $0.packetID == queue.meshPacketID }) {
+            if queue.res != 0, let index = messages.firstIndex(where: { $0.outgoing && $0.from == myNode && $0.packetID == queue.meshPacketID }) {
                 messages[index].status = "Rádio recusou a mensagem (fila ocupada)"; save()
             }
         case .packet(let packet): receive(packet)
@@ -236,7 +236,7 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
             recordNode(packet.from, name: user.longName.isEmpty ? user.shortName : user.longName); return
         }
         if data.portnum == .routingApp, data.requestID != 0,
-           let index = messages.firstIndex(where: { $0.outgoing && $0.packetID == data.requestID }),
+           let index = messages.firstIndex(where: { $0.outgoing && $0.from == myNode && $0.packetID == data.requestID && (packet.from == myNode || packet.from == $0.to) }),
            let routing = try? Routing(serializedBytes: data.payload) {
             guard case .errorReason(let reason)? = routing.variant else { return }
             messages[index].status = reason == .none ? "ACK Meshtastic recebido — não é leitura" : "Falha na rede: \(reason)"
