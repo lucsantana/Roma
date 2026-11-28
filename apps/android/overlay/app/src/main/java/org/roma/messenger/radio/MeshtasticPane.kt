@@ -32,7 +32,7 @@ fun MeshtasticPane(radio: MeshtasticViewModel) {
     }
     LaunchedEffect(radio.channels) { if (channel !in radio.channels) channel = radio.channels.keys.minOrNull() ?: 0 }
     LaunchedEffect(radio.messages.lastOrNull()?.id, selected) { selected?.let(radio::markRead) }
-    Column(Modifier.fillMaxSize().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxSize().then(if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) Modifier.imePadding() else Modifier).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text(radio.radioName, style = MaterialTheme.typography.titleMedium); Text(radio.state, style = MaterialTheme.typography.bodySmall) }
             if (radio.ready || radio.state == "Conectando" || radio.state == "Carregando configuração") TextButton(onClick = { radio.disconnect(); selected = null }) { Text("Desconectar") }
