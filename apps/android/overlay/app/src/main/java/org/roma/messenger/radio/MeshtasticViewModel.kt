@@ -49,9 +49,14 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
     private var timeout: Runnable? = null
     private var scanTimeout: Runnable? = null
     init {
+        active = java.lang.ref.WeakReference(this)
+        if (prefs.getBoolean("panicPending", false)) {
+            panicBlocked = !prefs.edit().clear().commit()
+            if (panicBlocked) error = "Limpeza de dados pendente."
+        }
         archiveKey = prefs.getString("lastArchive", null)
         radioName = prefs.getString("lastRadioName", "Meshtastic") ?: "Meshtastic"
-        if (archiveKey != null) load()
+        if (!panicBlocked && archiveKey != null) load()
     }
     val threads: List<RadioThread> get() = messages.groupBy { it.thread }.map { (id, values) ->
         RadioThread(id, title(id), values.last(), values.any { it.unread })
@@ -68,11 +73,13 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
     }
     private fun cancelDeadline() { timeout?.let(main::removeCallbacks); timeout = null }
     fun scan() {
+        if (panicBlocked) { error = "Limpeza de dados pendente."; return }
         try {
             if (manager.adapter?.isEnabled != true) { error = "Ative o Bluetooth."; return }
             if (gatt != null) return
             stopScan(); radios = emptyList(); error = null; scanning = true; state = "Buscando rádios"
-            manager.adapter.bluetoothLeScanner.startScan(listOf(ScanFilter.Builder().setServiceUuid(android.os.ParcelUuid(SERVICE)).build()), ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scanCallback)
+            val scanner = manager.adapter?.bluetoothLeScanner ?: run { scanning = false; error = "Bluetooth indisponível."; return }
+            scanner.startScan(listOf(ScanFilter.Builder().setServiceUuid(android.os.ParcelUuid(SERVICE)).build()), ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scanCallback)
             scanTimeout = Runnable { stopScan(); state = "Selecione um rádio" }.also { main.postDelayed(it, 15_000) }
         } catch (_: SecurityException) { scanning = false; error = "Permita Bluetooth/dispositivos próximos nas configurações do ROMA." }
     }
@@ -82,6 +89,7 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
         scanning = false
     }
     fun connect(device: BluetoothDevice) {
+        if (panicBlocked) { error = "Limpeza de dados pendente."; return }
         disconnect(); stopScan(); nodes = emptyList(); channels = emptyMap(); myNode = 0; mtu = 23; hopLimit = 3; radioSettings = ""; error = null
         try {
             radioName = device.name ?: "Meshtastic"
@@ -169,8 +177,14 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
             drain()
         }
         override fun onCharacteristicChanged(current: BluetoothGatt, characteristic: BluetoothGattCharacteristic) = active(current) { if (characteristic.uuid == FROM_NUM) drain() }
+        override fun onCharacteristicChanged(current: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) = active(current) { if (characteristic.uuid == FROM_NUM) drain() }
         override fun onCharacteristicRead(current: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
-            val bytes = characteristic.value?.clone() ?: byteArrayOf()
+            readResult(current, characteristic, characteristic.value?.clone() ?: byteArrayOf(), status)
+        }
+        override fun onCharacteristicRead(current: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
+            readResult(current, characteristic, value.clone(), status)
+        }
+        private fun readResult(current: BluetoothGatt, characteristic: BluetoothGattCharacteristic, bytes: ByteArray, status: Int) {
             active(current) {
                 if (characteristic.uuid != FROM_RADIO) return@active
                 reading = false
@@ -202,7 +216,7 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
         frame.packet?.let { packet ->
             val data = packet.decoded ?: return@let
             if (data.portnum == PortNum.ROUTING_APP && data.request_id != 0) {
-                val routing = Routing.ADAPTER.decode(data.payload)
+                val routing = try { Routing.ADAPTER.decode(data.payload) } catch (_: Exception) { return@let }
                 val reason = routing.error_reason ?: return@let
                 messages = messages.map { if (it.outgoing && it.packetID == data.request_id) it.copy(status = if (reason == Routing.Error.NONE) "ACK Meshtastic recebido — não é leitura" else "Falha na rede: $reason") else it }; save()
             } else if (data.portnum == PortNum.TEXT_MESSAGE_APP && data.payload.size <= 233 && packet.from != myNode && (packet.to == -1 || packet.to == myNode)) {
@@ -215,6 +229,7 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
     private fun save() {
+        if (panicBlocked) return
         if (messages.size > 500) messages = messages.takeLast(500)
         val key = archiveKey ?: return
         prefs.edit().putString("lastArchive", key).putString("lastRadioName", radioName).apply()
@@ -229,8 +244,24 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
             }
         } catch (_: Exception) { error = "Não foi possível carregar o histórico deste rádio."; emptyList() }
     }
-    override fun onCleared() { disconnect(); super.onCleared() }
+    override fun onCleared() { disconnect(); if (active?.get() === this) active = null; super.onCleared() }
     companion object {
+        private var active: java.lang.ref.WeakReference<MeshtasticViewModel>? = null
+        private var panicBlocked = false
+        fun clearForPanic(context: Context): Boolean {
+            panicBlocked = true
+            active?.get()?.let { model ->
+                model.disconnect(); model.messages = emptyList(); model.nodes = emptyList(); model.channels = emptyMap()
+                model.archiveKey = null; model.radioName = "Meshtastic"
+            }
+            val prefs = context.getSharedPreferences("roma_meshtastic", Context.MODE_PRIVATE)
+            prefs.edit().putBoolean("panicPending", true).commit()
+            val erased = prefs.edit().clear().commit()
+            if (!erased) prefs.edit().putBoolean("panicPending", true).commit()
+            return erased
+        }
+        fun resumeAfterPanic() { panicBlocked = false }
+
         val SERVICE: UUID = UUID.fromString("6ba1b218-15a8-461f-9fa8-5dcae273eafd")
         private val FROM_RADIO = UUID.fromString("2c55e69e-4993-11ed-b878-0242ac120002")
         private val TO_RADIO = UUID.fromString("f75c76d2-129e-4dad-a1dd-7866124401e7")

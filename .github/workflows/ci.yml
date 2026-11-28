@@ -48,17 +48,7 @@ jobs:
         run: sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'
       - name: Build and test
         working-directory: .build/android
-        run: |
-          ./gradlew :app:dependencies --update-locks 'org.meshtastic:*,com.squareup.wire:*' --write-verification-metadata sha256 --no-daemon > dependency-resolution.log
-          ./gradlew :app:assembleDebug :app:testDebugUnitTest --write-verification-metadata sha256 --no-daemon
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: roma-meshtastic-dependency-state
-          path: |
-            .build/android/app/gradle.lockfile
-            .build/android/gradle/verification-metadata.xml
-          if-no-files-found: error
+        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: roma-android-debug

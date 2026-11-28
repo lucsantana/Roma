@@ -22,6 +22,11 @@ class RadioCodecTest {
         assertEquals("Olá 👋", packet.decoded!!.payload.utf8())
         assertFalse(ToRadio.ADAPTER.decode(RadioCodec.text("canal", -1, 0, 1)).packet!!.want_ack)
     }
+    @Test fun unsignedNodeAndPacketIdentifiersKeepAllBits() {
+        val packet = ToRadio.ADAPTER.decode(RadioCodec.text("bits", Int.MIN_VALUE, 0, -1)).packet!!
+        assertEquals(Int.MIN_VALUE, packet.to)
+        assertEquals(-1, packet.id)
+    }
     @Test fun oversizeCountsBytesAndRejectsInvalidEnvelope() {
         for (value in listOf("", " ", "á".repeat(101))) {
             assertThrows(IllegalArgumentException::class.java) { RadioCodec.text(value, 10, 0, 1) }

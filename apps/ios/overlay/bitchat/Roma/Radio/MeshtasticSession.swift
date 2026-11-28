@@ -6,6 +6,8 @@ import MeshtasticProtobufs
 
 @MainActor
 final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCentralManagerDelegate, @preconcurrency CBPeripheralDelegate {
+    private static weak var active: MeshtasticSession?
+    private static var panicBlocked = false
     static let service = CBUUID(string: "6ba1b218-15a8-461f-9fa8-5dcae273eafd")
     private static let fromRadio = CBUUID(string: "2c55e69e-4993-11ed-b878-0242ac120002")
     private static let toRadio = CBUUID(string: "f75c76d2-129e-4dad-a1dd-7866124401e7")
@@ -32,14 +34,16 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
     private var writes: [(Foundation.Data, UInt32?)] = []
     private var writing = false
     private var timer: Task<Void, Never>?
+    private var scanTask: Task<Void, Never>?
     private var archiveKey: String?
 
     override init() {
         super.init()
+        Self.active = self
         central = CBCentralManager(delegate: self, queue: .main)
         archiveKey = UserDefaults.standard.string(forKey: "roma.mesh.lastArchive")
         radioName = UserDefaults.standard.string(forKey: "roma.mesh.lastRadioName") ?? "Meshtastic"
-        if let key = archiveKey, let data = UserDefaults.standard.data(forKey: key), let saved = try? JSONDecoder().decode([RadioMessage].self, from: data) {
+        if !Self.panicBlocked, let key = archiveKey, let data = UserDefaults.standard.data(forKey: key), let saved = try? JSONDecoder().decode([RadioMessage].self, from: data) {
             messages = Array(saved.suffix(500)).map { var m = $0; if m.status == "Enviando ao rádio" { m.status = "Resultado desconhecido" }; return m }
         }
     }
@@ -54,14 +58,23 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         let n = UInt32(thread.dropFirst(2)) ?? 0
         return nodes.first { $0.id == n }?.name ?? String(format: "!%08x", n)
     }
+    static func stopForPanic() {
+        panicBlocked = true
+        active?.disconnect(); active?.messages = []; active?.nodes = []; active?.channels = [:]
+        active?.archiveKey = nil; active?.radioName = "Meshtastic"
+    }
+    static func resumeAfterPanic() { panicBlocked = false }
     func scan() {
+        guard !Self.panicBlocked else { error = "Limpeza de dados pendente."; return }
         guard central.state == .poweredOn else { error = "Ative e autorize o Bluetooth."; return }
         guard peripheral == nil else { return }
+        scanTask?.cancel()
         radios = []; error = nil; scanning = true; state = "Buscando rádios"
         central.scanForPeripherals(withServices: [Self.service], options: nil)
-        Task { try? await Task.sleep(for: .seconds(15)); if self.scanning { self.central.stopScan(); self.scanning = false; self.state = "Selecione um rádio" } }
+        scanTask = Task { try? await Task.sleep(for: .seconds(15)); if !Task.isCancelled && self.scanning { self.central.stopScan(); self.scanning = false; self.state = "Selecione um rádio" } }
     }
     func connect(_ radio: CBPeripheral) {
+        guard !Self.panicBlocked else { error = "Limpeza de dados pendente."; return }
         disconnect(); central.stopScan(); scanning = false; radios = []
         peripheral = radio; radio.delegate = self; radioName = radio.name ?? "Meshtastic"
         archiveKey = "roma.mesh.messages.\(radio.identifier.uuidString)"
@@ -72,9 +85,10 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         central.connect(radio); deadline("A conexão/configuração do rádio expirou.", seconds: 45)
     }
     func disconnect() {
+        scanTask?.cancel(); scanTask = nil
         timer?.cancel(); timer = nil; ready = false; scanning = false; reading = false; writing = false
         failPending(); writes = []; input = nil; output = nil; central.stopScan()
-        if let p = peripheral { central.cancelPeripheralConnection(p) }
+        if let p = peripheral { p.delegate = nil; central.cancelPeripheralConnection(p) }
         peripheral = nil; state = "Desconectado"
     }
     func markRead(_ thread: String) {
@@ -104,6 +118,7 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         timer = Task { try? await Task.sleep(for: .seconds(seconds)); guard !Task.isCancelled else { return }; self.error = message; self.disconnect() }
     }
     private func save() {
+        guard !Self.panicBlocked else { return }
         if messages.count > 500 { messages = Array(messages.suffix(500)) }
         guard let key = archiveKey, let data = try? JSONEncoder().encode(messages) else { return }
         UserDefaults.standard.set(key, forKey: "roma.mesh.lastArchive")
@@ -140,11 +155,13 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         guard self.peripheral === peripheral else { return }; disconnect()
     }
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-        guard self.peripheral === peripheral, error == nil, let service = peripheral.services?.first(where: { $0.uuid == Self.service }) else { self.error = "Serviço Meshtastic não encontrado."; disconnect(); return }
+        guard self.peripheral === peripheral else { return }
+        guard error == nil, let service = peripheral.services?.first(where: { $0.uuid == Self.service }) else { self.error = "Serviço Meshtastic não encontrado."; disconnect(); return }
         peripheral.discoverCharacteristics([Self.fromRadio, Self.toRadio, Self.fromNum], for: service)
     }
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
-        guard self.peripheral === peripheral, error == nil else { self.error = "Falha ao ler o serviço Meshtastic."; disconnect(); return }
+        guard self.peripheral === peripheral else { return }
+        guard error == nil else { self.error = "Falha ao ler o serviço Meshtastic."; disconnect(); return }
         input = service.characteristics?.first { $0.uuid == Self.fromRadio }
         output = service.characteristics?.first { $0.uuid == Self.toRadio }
         guard input != nil, output != nil, let notify = service.characteristics?.first(where: { $0.uuid == Self.fromNum }) else { self.error = "Rádio sem a API Meshtastic esperada."; disconnect(); return }

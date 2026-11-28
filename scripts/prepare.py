@@ -74,6 +74,12 @@ def configure_android(tree: Path) -> None:
     replace_exact(tree / "app/build.gradle.kts", "dependencies {",
                   f'dependencies {{\n    implementation("{mesh["artifact"]}:{mesh["version"]}")')
     configure_palette(tree, "android")
+    model = tree / "app/src/main/java/com/bitchat/android/ui/ChatViewModel.kt"
+    replace_exact(model, '        val conversationsCleared =',
+                  '        val radioHistoryCleared = org.roma.messenger.radio.MeshtasticViewModel.clearForPanic(getApplication())\n        val conversationsCleared =')
+    replace_exact(model, '        if (!conversationsCleared) {', '        if (!conversationsCleared || !radioHistoryCleared) {')
+    replace_exact(model, '        recreateMeshServiceAfterPanic()\n',
+                  '        org.roma.messenger.radio.MeshtasticViewModel.resumeAfterPanic()\n        recreateMeshServiceAfterPanic()\n')
     replace_exact(tree / "app/build.gradle.kts", 'applicationId = "com.bitchat.droid"', f'applicationId = "{APP_ID}"')
     replace_exact(tree / "app/build.gradle.kts", 'versionName = "2.0.3"', 'versionName = "0.1.0-dev"')
     main = tree / "app/src/main"
@@ -157,6 +163,13 @@ def configure_ios(tree: Path) -> None:
                   '.package(path: "../BitLogger"),\n        .package(path: "../MeshtasticProtobufs")')
     replace_exact(foundation, '.product(name: "BitLogger", package: "BitLogger")',
                   '.product(name: "BitLogger", package: "BitLogger"),\n                .product(name: "MeshtasticProtobufs", package: "MeshtasticProtobufs")')
+    model = tree / "bitchat/ViewModels/ChatViewModel.swift"
+    replace_exact(model, '            wipeMedia: livePanicRecoveryOperations.wipeMedia,',
+                  '            wipeMedia: { intent in\n                try livePanicRecoveryOperations.wipeMedia(intent)\n                try RadioArchive.erase(defaults: .standard)\n            },')
+    replace_exact(model, '            complete: livePanicRecoveryOperations.complete',
+                  '            complete: {\n                try livePanicRecoveryOperations.complete()\n                MeshtasticSession.resumeAfterPanic()\n            }')
+    replace_exact(model, '        let recoveryIntent = panicRecoveryOperations.begin()',
+                  '        let recoveryIntent = panicRecoveryOperations.begin()\n        MeshtasticSession.stopForPanic()')
     configure_ios_ble_discovery(tree)
     replace_exact(tree / "bitchat/BitchatApp.swift", "            ContentView()",
                   "            RomaRootView(runtime: runtime) { ContentView() }")

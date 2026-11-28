@@ -30,7 +30,7 @@ fun MeshtasticPane(radio: MeshtasticViewModel) {
         radio.requestedThread?.let { selected = it; radio.markRead(it); radio.requestedThread = null }
     }
     LaunchedEffect(radio.channels) { if (channel !in radio.channels) channel = radio.channels.keys.minOrNull() ?: 0 }
-    LaunchedEffect(radio.messages.size, selected) { selected?.let(radio::markRead) }
+    LaunchedEffect(radio.messages.lastOrNull()?.id, selected) { selected?.let(radio::markRead) }
     Column(Modifier.fillMaxSize().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text(radio.radioName, style = MaterialTheme.typography.titleMedium); Text(radio.state, style = MaterialTheme.typography.bodySmall) }

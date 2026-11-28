@@ -42,7 +42,9 @@ struct MeshtasticPane: View {
                                 }.id(message.id)
                             }
                         }.padding(.horizontal, 20)
-                    }.onChange(of: radio.messages.count) { _ in
+                    }.onAppear {
+                        if let last = radio.messages.last(where: { $0.thread == selected }) { proxy.scrollTo(last.id, anchor: .bottom) }
+                    }.onChange(of: radio.messages.last?.id) { _ in
                         radio.markRead(selected)
                         if let last = radio.messages.last(where: { $0.thread == selected }) { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
                     }

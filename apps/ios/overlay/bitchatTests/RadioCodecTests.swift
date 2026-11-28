@@ -19,6 +19,10 @@ struct RadioCodecTests {
         let broadcast = try ToRadio(serializedBytes: RadioCodec.text("canal", to: .max, channel: 0, id: 1))
         #expect(!broadcast.packet.wantAck)
     }
+    @Test func highBitIdentifiersKeepAllBits() throws {
+        let packet = try ToRadio(serializedBytes: RadioCodec.text("bits", to: 0x80000000, channel: 0, id: .max)).packet
+        #expect(packet.to == 0x80000000 && packet.id == UInt32.max)
+    }
     @Test func rejectsOversizeOrInvalidEnvelope() throws {
         for value in ["", " ", String(repeating: "á", count: 101)] {
             #expect(throws: RadioError.self) { try RadioCodec.text(value, to: 10, channel: 0, id: 1) }
@@ -30,5 +34,21 @@ struct RadioCodecTests {
     @Test func unknownFieldsAndMalformedFrames() throws {
         _ = try FromRadio(serializedBytes: [UInt8](arrayLiteral: 0x08, 0x01, 0xA0, 0x06, 0x01))
         #expect(throws: (any Error).self) { try FromRadio(serializedBytes: [UInt8](arrayLiteral: 0x12, 0x7F)) }
+    }
+}
+
+@MainActor
+struct RadioArchiveTests {
+    @Test func panicErasesEveryRadioArchiveButKeepsUnrelatedPreferences() throws {
+        let name = "RomaRadioArchiveTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(Foundation.Data([1, 2]), forKey: "roma.mesh.messages.synthetic")
+        defaults.set("synthetic", forKey: "roma.mesh.lastArchive")
+        defaults.set(true, forKey: "romaDarkAppearance")
+        try RadioArchive.erase(defaults: defaults)
+        #expect(defaults.data(forKey: "roma.mesh.messages.synthetic") == nil)
+        #expect(defaults.string(forKey: "roma.mesh.lastArchive") == nil)
+        #expect(defaults.bool(forKey: "romaDarkAppearance"))
     }
 }
