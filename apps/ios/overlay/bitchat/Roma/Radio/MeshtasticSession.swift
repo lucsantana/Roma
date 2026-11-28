@@ -6,7 +6,7 @@ import MeshtasticProtobufs
 
 @MainActor
 final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCentralManagerDelegate, @preconcurrency CBPeripheralDelegate {
-    private static weak var active: MeshtasticSession?
+    private static let sessions = NSHashTable<MeshtasticSession>.weakObjects()
     private static var panicBlocked = false
     static let service = CBUUID(string: "6ba1b218-15a8-461f-9fa8-5dcae273eafd")
     private static let fromRadio = CBUUID(string: "2c55e69e-4993-11ed-b878-0242ac120002")
@@ -39,7 +39,7 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
 
     override init() {
         super.init()
-        Self.active = self
+        Self.sessions.add(self)
         central = CBCentralManager(delegate: self, queue: .main)
         archiveKey = UserDefaults.standard.string(forKey: "roma.mesh.lastArchive")
         radioName = UserDefaults.standard.string(forKey: "roma.mesh.lastRadioName") ?? "Meshtastic"
@@ -60,8 +60,10 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
     }
     static func stopForPanic() {
         panicBlocked = true
-        active?.disconnect(); active?.messages = []; active?.nodes = []; active?.channels = [:]
-        active?.archiveKey = nil; active?.radioName = "Meshtastic"
+        for session in sessions.allObjects {
+            session.disconnect(); session.messages = []; session.nodes = []; session.channels = [:]
+            session.archiveKey = nil; session.radioName = "Meshtastic"
+        }
     }
     static func resumeAfterPanic() { panicBlocked = false }
     func scan() {

@@ -49,7 +49,8 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
     private var timeout: Runnable? = null
     private var scanTimeout: Runnable? = null
     init {
-        active = java.lang.ref.WeakReference(this)
+        instances.removeAll { it.get() == null }
+        instances.add(java.lang.ref.WeakReference(this))
         if (prefs.getBoolean("panicPending", false)) {
             panicBlocked = !prefs.edit().clear().commit()
             if (panicBlocked) error = "Limpeza de dados pendente."
@@ -245,13 +246,13 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
             }
         } catch (_: Exception) { error = "Não foi possível carregar o histórico deste rádio."; emptyList() }
     }
-    override fun onCleared() { disconnect(); if (active?.get() === this) active = null; super.onCleared() }
+    override fun onCleared() { disconnect(); instances.removeAll { it.get() == null || it.get() === this }; super.onCleared() }
     companion object {
-        private var active: java.lang.ref.WeakReference<MeshtasticViewModel>? = null
+        private val instances = mutableListOf<java.lang.ref.WeakReference<MeshtasticViewModel>>()
         private var panicBlocked = false
         fun clearForPanic(context: Context): Boolean {
             panicBlocked = true
-            active?.get()?.let { model ->
+            instances.mapNotNull { it.get() }.forEach { model ->
                 model.disconnect(); model.messages = emptyList(); model.nodes = emptyList(); model.channels = emptyMap()
                 model.archiveKey = null; model.radioName = "Meshtastic"
             }
