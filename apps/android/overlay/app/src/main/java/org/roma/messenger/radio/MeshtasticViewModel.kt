@@ -42,6 +42,7 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
     var radioSettings by mutableStateOf(""); private set
     private var myNode = 0
     private var mtu = 23
+    private var configSent = false
     private var reading = false
     private var writing = false
     private var archiveKey: String? = null
@@ -102,7 +103,7 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
         } catch (_: SecurityException) { fail("Permita o acesso Bluetooth ao ROMA.") }
     }
     fun disconnect() {
-        stopScan(); cancelDeadline(); ready = false; reading = false; writing = false; writes.clear()
+        stopScan(); cancelDeadline(); ready = false; configSent = false; reading = false; writing = false; writes.clear()
         messages = messages.map { if (it.status == "Enviando ao rádio") it.copy(status = "Resultado desconhecido — reenvie manualmente se necessário") else it }; save()
         val old = gatt; gatt = null; input = null; output = null
         try { old?.disconnect(); old?.close() } catch (_: SecurityException) { }
@@ -133,7 +134,7 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
     }
     private fun drain() {
         val current = gatt ?: return; val characteristic = input ?: return
-        if (reading || writing) return
+        if (!configSent || reading || writing) return
         reading = true
         try { if (!current.readCharacteristic(characteristic)) { fail("Não foi possível ler o rádio."); return } }
         catch (_: SecurityException) { fail("Permissão Bluetooth removida."); return }
@@ -175,6 +176,7 @@ class MeshtasticViewModel(application: Application) : AndroidViewModel(applicati
             if (characteristic.uuid != TO_RADIO || !writing || writes.isEmpty()) return@active
             val id = writes.removeFirst().second; writing = false
             if (status != BluetoothGatt.GATT_SUCCESS) { fail("O rádio recusou a escrita Bluetooth."); return@active }
+            if (id == null) configSent = true
             if (id != null) { messages = messages.map { if (it.packetID == id && it.outgoing) it.copy(status = "Enviado ao rádio — sem confirmação de leitura") else it }; save() }
             drain()
         }

@@ -14,6 +14,26 @@ import org.meshtastic.proto.*
 
 @RunWith(RobolectricTestRunner::class)
 class RadioReceiveTest {
+    @Test fun routingStatusMustMatchTheLocalSenderAndRemoteDestination() {
+        val app: Application = ApplicationProvider.getApplicationContext()
+        val prefs = app.getSharedPreferences("roma_meshtastic", Context.MODE_PRIVATE)
+        try {
+            prefs.edit().clear().putString("lastArchive", "messages.synthetic-ack").putString("messages.synthetic-ack", """[{"id":"1:42","packet":42,"from":1,"to":2,"channel":0,"text":"synthetic","time":1,"outgoing":true,"status":"pending","unread":false}]""").commit()
+            val model = MeshtasticViewModel(app)
+            model.applyFrame(FromRadio.build { my_info = MyNodeInfo.build { my_node_num = 1 } })
+            fun ack(sender: Int) = FromRadio.build { packet = MeshPacket.build {
+                from = sender; to = 1
+                decoded = Data.build { portnum = PortNum.ROUTING_APP; request_id = 42; payload = Routing.build { error_reason = Routing.Error.NONE }.encode().toByteString() }
+            } }
+            model.applyFrame(ack(3))
+            assertEquals("pending", model.messages.single().status)
+            model.applyFrame(ack(2))
+            assertTrue(model.messages.single().status.startsWith("ACK Meshtastic"))
+        } finally {
+            MeshtasticViewModel.clearForPanic(app); MeshtasticViewModel.resumeAfterPanic()
+            prefs.edit().clear().commit()
+        }
+    }
     @Test fun liveNodeInfoAndDuplicateTextUpdateTheSameConversation() {
         val app: Application = ApplicationProvider.getApplicationContext()
         val model = MeshtasticViewModel(app)

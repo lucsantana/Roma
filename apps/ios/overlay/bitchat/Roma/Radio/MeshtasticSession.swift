@@ -30,6 +30,7 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
     private var hopLimit: UInt32 = 3
     @Published private(set) var radioSettings = ""
     private var myNode: UInt32 = 0
+    private var configSent = false
     private var reading = false
     private var writes: [(Foundation.Data, UInt32?)] = []
     private var writing = false
@@ -89,7 +90,7 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
     }
     func disconnect() {
         scanTask?.cancel(); scanTask = nil
-        timer?.cancel(); timer = nil; ready = false; scanning = false; reading = false; writing = false
+        timer?.cancel(); timer = nil; ready = false; scanning = false; configSent = false; reading = false; writing = false
         failPending(); writes = []; input = nil; output = nil; central.stopScan()
         if let p = peripheral { p.delegate = nil; central.cancelPeripheralConnection(p) }
         peripheral = nil; state = "Desconectado"
@@ -137,7 +138,7 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         if ready { deadline("Sem resposta Bluetooth do rádio.", seconds: 15) }
     }
     private func drain() {
-        guard !reading, !writing, let p = peripheral, let input else { return }
+        guard configSent, !reading, !writing, let p = peripheral, let input else { return }
         reading = true; p.readValue(for: input)
         if ready { deadline("A leitura Bluetooth expirou.", seconds: 15) }
     }
@@ -181,6 +182,7 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         guard self.peripheral === peripheral, characteristic.uuid == Self.toRadio, writing, !writes.isEmpty else { return }
         let item = writes.removeFirst(); writing = false
         guard error == nil else { self.error = "O rádio recusou a escrita Bluetooth."; disconnect(); return }
+        if item.1 == nil { configSent = true }
         if let id = item.1, let index = messages.firstIndex(where: { $0.packetID == id && $0.outgoing }) {
             messages[index].status = "Enviado ao rádio — sem confirmação de leitura"; save()
         }
