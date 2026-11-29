@@ -7,6 +7,7 @@ The main **ROMA** section is a unified inbox. It aggregates existing private con
 - **ROMA:** conversation list, latest-message previews, unread indicators, name/message search and an unread filter. New conversation opens the nearby-person picker.
 - **Bitchat:** the same existing Bitchat conversations, plus access to native channels, settings, verification and messaging features through the original workspace.
 - **Meshtastic:** Bluetooth radio selection, configuration download, existing channels/nodes and native text conversations. See the [radio integration and physical test plan](meshtastic.md).
+- **Audio / Áudio:** separate foreground demonstration of SSTV Robot 36 image transmission/reception and Rattlegram text, with optional shared-key encryption for text. See [audio modes and the physical test plan](audio.md).
 
 The ROMA inbox aggregates the existing Bitchat conversations and the most recently used Meshtastic radio archive. Bitchat and Meshtastic remain distinct network identities. New network adapters must supply an explicit source label before their conversations can be aggregated. Do not infer network, identity verification or Roma membership from a nickname.
 
@@ -16,7 +17,7 @@ The shell uses system typography, generous touch targets, rounded search and fil
 
 Android reads the existing conversation `StateFlow` and opens the native private-chat sheet. iOS projects the existing `ConversationStore`, coalesces stable/ephemeral aliases by the available fingerprint and opens conversations through `PrivateConversationModel`. Store changes refresh the inbox; reading the inbox itself does not mark a conversation read.
 
-Runtime and mesh ownership remain with the existing activity and `AppRuntime`. Opening a network section does not create a second transport session. The native Bitchat workspace is shown when its features or a conversation are requested. This change does not modify BLE discovery, connection recovery, cryptography, message routing or persistent account identity.
+Runtime and mesh ownership remain with the existing activity and `AppRuntime`. Opening a network section does not create a second mesh session. The audio demonstration owns its foreground audio session and stops it when the pane is exited or the app backgrounds. The native Bitchat workspace is shown when its features or a conversation are requested. Audio encryption is separate from existing Bitchat/Meshtastic cryptography and account identity.
 
 ## Validation status
 
@@ -34,7 +35,7 @@ The updated iOS and Android apps were installed as upgrades. An additional iOS i
 - Search by name and preview; clear search; combine search with unread filtering.
 - Open a nearby contact, send and receive individual text, close the conversation and return to the inbox.
 - Verify an incoming notification can open the intended conversation.
-- Switch between all three network sections and return to a conversation.
+- Switch between the three network sections and the Audio tab, then return to a conversation. Verify microphone/playback stop when leaving Audio.
 - Open native Bitchat channels/settings and confirm their functions remain reachable.
 - Check Portuguese/English, light/dark, larger text, keyboard and safe-area layout.
 - Verify Meshtastic only unlocks sending after configuration completes and distinguishes Bluetooth writes from routing acknowledgements.

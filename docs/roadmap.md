@@ -11,8 +11,8 @@ The initial source integration adds native Roma development shells around pinned
 | Licensing and distribution | [#5](https://github.com/lucsantana/Roma/issues/5) | Dependency notices, upstream inconsistency review and production distribution readiness |
 | Future account transfer | [#6](https://github.com/lucsantana/Roma/issues/6) | Safe transfer with defined old-device behavior |
 | Future Roma broadcast | [#7](https://github.com/lucsantana/Roma/issues/7) | Product/protocol evaluation without removing native channels |
-| Future SSTV image transfer | [#12](https://github.com/lucsantana/Roma/issues/12) | In-app Android/iOS audio image transmission and reception, independently validated |
-| Future digital audio / Rattlegram | [#13](https://github.com/lucsantana/Roma/issues/13) | In-app transmit/receive integration and measured interoperability |
+| SSTV image demonstration | [#12](https://github.com/lucsantana/Roma/issues/12) | In-app Android/iOS audio image transmission and reception, independently validated |
+| Digital audio / Rattlegram demonstration | [#13](https://github.com/lucsantana/Roma/issues/13) | In-app transmit/receive integration and measured interoperability |
 | Future disappearing messages | [#8](https://github.com/lucsantana/Roma/issues/8) | Optional expiration semantics after persistent history |
 
 Work on BLE and LoRa independently before the bridge. Preserve existing upstream functions throughout; the individual-text limit applies to new Roma features, not to native channel removal.
@@ -20,3 +20,5 @@ Work on BLE and LoRa independently before the bridge. Preserve existing upstream
 No task is marked complete merely because source exists, CI is configured or a device is available. Public-network testing and radio purchase remain pending.
 
 The [first native Meshtastic adapter](meshtastic.md) is tracked in [PR #15](https://github.com/lucsantana/Roma/pull/15): foreground radio connection, existing nodes/channels, local text history and explicit Bluetooth/routing states. Full client parity, physical delivery and the bridge remain separate acceptance work.
+
+The [Audio tab](audio.md) implements a foreground SSTV/Rattlegram demonstration. Physical acoustic and radio acceptance remain pending; automatic PTT, digital file transfer, MSX-style FSK and V.17 fax remain future work in the existing issues.

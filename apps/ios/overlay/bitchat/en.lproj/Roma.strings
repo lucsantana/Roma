@@ -29,3 +29,5 @@
 "roma_group" = "Group";
 "roma_light_theme" = "Use light appearance";
 "roma_dark_theme" = "Use dark appearance";
+
+"roma_audio_subtitle" = "SSTV and walkie-talkie audio";

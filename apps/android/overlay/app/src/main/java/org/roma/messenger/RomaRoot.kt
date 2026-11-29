@@ -2,6 +2,7 @@
 package org.roma.messenger
 
 import androidx.activity.compose.BackHandler
+import org.roma.messenger.audio.AudioPane
 import org.roma.messenger.radio.MeshtasticViewModel
 import org.roma.messenger.radio.MeshtasticPane
 import androidx.lifecycle.viewmodel.compose.viewModel as radioViewModel
@@ -38,7 +39,7 @@ import com.bitchat.android.ui.ChatViewModel
 import java.text.DateFormat
 import java.util.Date
 
-private enum class RomaNetwork { ROMA, BITCHAT, MESHTASTIC }
+private enum class RomaNetwork { ROMA, BITCHAT, MESHTASTIC, AUDIO }
 
 /** Presentation only; the activity retains the existing mesh and view model. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,19 +89,21 @@ fun RomaRoot(viewModel: ChatViewModel, content: @Composable () -> Unit) {
             } else {
                 Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 12.dp, top = 18.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(when (network) { RomaNetwork.ROMA -> "ROMA"; RomaNetwork.BITCHAT -> "Bitchat"; RomaNetwork.MESHTASTIC -> "Meshtastic" },
+                        Text(when (network) { RomaNetwork.ROMA -> "ROMA"; RomaNetwork.BITCHAT -> "Bitchat"; RomaNetwork.MESHTASTIC -> "Meshtastic"; RomaNetwork.AUDIO -> stringResource(R.string.roma_audio_title) },
                             style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                        Text(stringResource(when (network) { RomaNetwork.ROMA -> R.string.roma_all_networks; RomaNetwork.BITCHAT -> R.string.roma_bluetooth_network; RomaNetwork.MESHTASTIC -> R.string.roma_lora_network }),
+                        Text(stringResource(when (network) { RomaNetwork.ROMA -> R.string.roma_all_networks; RomaNetwork.BITCHAT -> R.string.roma_bluetooth_network; RomaNetwork.MESHTASTIC -> R.string.roma_lora_network; RomaNetwork.AUDIO -> R.string.roma_audio_subtitle }),
                             style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                     }
                     IconButton(onClick = { ThemePreferenceManager.set(context, if (dark) ThemePreference.Light else ThemePreference.Dark) }) {
                         Icon(if (dark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, stringResource(if (dark) R.string.roma_light_theme else R.string.roma_dark_theme))
                     }
-                    if (network != RomaNetwork.MESHTASTIC) FilledTonalIconButton(onClick = { showPeople = true }, shape = CircleShape) {
+                    if (network == RomaNetwork.ROMA || network == RomaNetwork.BITCHAT) FilledTonalIconButton(onClick = { showPeople = true }, shape = CircleShape) {
                         Icon(Icons.Outlined.Edit, stringResource(R.string.roma_new_conversation))
                     }
                 }
-                if (network == RomaNetwork.MESHTASTIC) {
+                if (network == RomaNetwork.AUDIO) {
+                    Box(Modifier.weight(1f)) { AudioPane() }
+                } else if (network == RomaNetwork.MESHTASTIC) {
                     Box(Modifier.weight(1f)) { MeshtasticPane(radio) }
                 } else {
                     OutlinedTextField(value = query, onValueChange = { query = it }, placeholder = { Text(stringResource(R.string.roma_search)) },
@@ -166,8 +169,8 @@ fun RomaRoot(viewModel: ChatViewModel, content: @Composable () -> Unit) {
                 RomaNetwork.entries.forEach { destination ->
                     NavigationBarItem(selected = network == destination,
                         onClick = { network = destination; workspace = false; returnToInbox = false; query = ""; unreadOnly = false },
-                        icon = { Icon(when (destination) { RomaNetwork.ROMA -> Icons.AutoMirrored.Outlined.Chat; RomaNetwork.BITCHAT -> Icons.Outlined.Bluetooth; RomaNetwork.MESHTASTIC -> Icons.Outlined.CellTower }, null) },
-                        label = { Text(when (destination) { RomaNetwork.ROMA -> "ROMA"; RomaNetwork.BITCHAT -> "Bitchat"; RomaNetwork.MESHTASTIC -> "Meshtastic" }) },
+                        icon = { Icon(when (destination) { RomaNetwork.ROMA -> Icons.AutoMirrored.Outlined.Chat; RomaNetwork.BITCHAT -> Icons.Outlined.Bluetooth; RomaNetwork.MESHTASTIC -> Icons.Outlined.CellTower; RomaNetwork.AUDIO -> Icons.Outlined.GraphicEq }, null) },
+                        label = { Text(when (destination) { RomaNetwork.ROMA -> "ROMA"; RomaNetwork.BITCHAT -> "Bitchat"; RomaNetwork.MESHTASTIC -> "Meshtastic"; RomaNetwork.AUDIO -> stringResource(R.string.roma_audio_title) }) },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = colors.primary, selectedTextColor = colors.primary, indicatorColor = colors.primary.copy(alpha = .10f)))
                 }
             }

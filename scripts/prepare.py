@@ -85,6 +85,10 @@ def configure_palette(tree: Path, platform: str) -> None:
 
 
 def configure_android(tree: Path) -> None:
+    replace_exact(tree / "app/build.gradle.kts", "    compileSdk = libs.versions.compileSdk.get().toInt()",
+                  '    compileSdk = libs.versions.compileSdk.get().toInt()\n'
+                  '    ndkVersion = "28.2.13676358"\n'
+                  '    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }')
     mesh = json.loads((ROOT / "meshtastic.lock.json").read_text())["android"]
     replace_exact(tree / "app/build.gradle.kts", "dependencies {",
                   f'dependencies {{\n    implementation("{mesh["artifact"]}:{mesh["version"]}")')
@@ -98,6 +102,7 @@ def configure_android(tree: Path) -> None:
                       '        <!-- Ensure smooth transitions -->')
     model = tree / "app/src/main/java/com/bitchat/android/ui/ChatViewModel.kt"
     replace_exact(model, '        val conversationsCleared =',
+                  '        org.roma.messenger.audio.AudioViewModel.clearForPanic()\n'
                   '        val radioHistoryCleared = org.roma.messenger.radio.MeshtasticViewModel.clearForPanic(getApplication())\n        val conversationsCleared =')
     replace_exact(model, '        if (!conversationsCleared) {', '        if (!conversationsCleared || !radioHistoryCleared) {')
     replace_exact(model, '        recreateMeshServiceAfterPanic()\n',
@@ -183,16 +188,16 @@ def configure_ios_presentation(tree: Path) -> None:
 def configure_ios(tree: Path) -> None:
     foundation = tree / "localPackages/BitFoundation/Package.swift"
     replace_exact(foundation, '.package(path: "../BitLogger")',
-                  '.package(path: "../BitLogger"),\n        .package(path: "../MeshtasticProtobufs")')
+                  '.package(path: "../BitLogger"),\n        .package(path: "../MeshtasticProtobufs"),\n        .package(path: "../RomaAudioDSP")')
     replace_exact(foundation, '.product(name: "BitLogger", package: "BitLogger")',
-                  '.product(name: "BitLogger", package: "BitLogger"),\n                .product(name: "MeshtasticProtobufs", package: "MeshtasticProtobufs")')
+                  '.product(name: "BitLogger", package: "BitLogger"),\n                .product(name: "MeshtasticProtobufs", package: "MeshtasticProtobufs"),\n                .product(name: "RomaAudioDSP", package: "RomaAudioDSP")')
     model = tree / "bitchat/ViewModels/ChatViewModel.swift"
     replace_exact(model, '            wipeMedia: livePanicRecoveryOperations.wipeMedia,',
                   '            wipeMedia: { intent in\n                try livePanicRecoveryOperations.wipeMedia(intent)\n                try RadioArchive.erase(defaults: .standard)\n            },')
     replace_exact(model, '            complete: livePanicRecoveryOperations.complete',
                   '            complete: {\n                try livePanicRecoveryOperations.complete()\n                MeshtasticSession.resumeAfterPanic()\n            }')
     replace_exact(model, '        let recoveryIntent = panicRecoveryOperations.begin()',
-                  '        let recoveryIntent = panicRecoveryOperations.begin()\n        MeshtasticSession.stopForPanic()')
+                  '        let recoveryIntent = panicRecoveryOperations.begin()\n        AudioSession.stopForPanic()\n        MeshtasticSession.stopForPanic()')
     configure_ios_ble_discovery(tree)
     replace_exact(tree / "bitchat/BitchatApp.swift", "            ContentView()",
                   "            RomaRootView(runtime: runtime) { ContentView() }")
@@ -211,6 +216,8 @@ def configure_ios(tree: Path) -> None:
     for path in (tree / "bitchat/Info.plist", tree / "bitchatShareExtension/Info.plist"):
         data = plistlib.loads(path.read_bytes())
         data["CFBundleDisplayName"] = "ROMA Dev"
+        if path.name == "Info.plist" and path.parent.name == "bitchat":
+            data["NSMicrophoneUsageDescription"] = "ROMA uses the microphone to receive SSTV images and audio text, record voice notes and use live push-to-talk."
         for key, value in data.items():
             if key.startswith("NS") and key.endswith("UsageDescription") and isinstance(value, str):
                 data[key] = value.replace("bitchat uses", "ROMA uses").replace("bitchat lets", "ROMA lets")
@@ -283,6 +290,10 @@ def prepare(platform: str, offline: bool = False) -> Path:
         (configure_android if platform == "android" else configure_ios)(stage)
         overlay = ROOT / "apps" / platform / "overlay"
         shutil.copytree(overlay, stage, dirs_exist_ok=True)
+        audio = ROOT / "shared/audio"
+        native = (stage / "app/src/main/cpp/roma" if platform == "android" else
+                  stage / "localPackages/RomaAudioDSP/Sources")
+        shutil.copytree(audio, native, dirs_exist_ok=True)
         if hashlib.sha256((stage / entry["license_file"]).read_bytes()).hexdigest() != license_hash:
             raise ValueError("Upstream license was modified")
         manifest = {
@@ -290,6 +301,9 @@ def prepare(platform: str, offline: bool = False) -> Path:
             "lock_sha256": hashlib.sha256(lock_bytes).hexdigest(),
             "palette_sha256": hashlib.sha256((ROOT / "design/palette.json").read_bytes()).hexdigest(),
             "meshtastic_lock_sha256": hashlib.sha256((ROOT / "meshtastic.lock.json").read_bytes()).hexdigest(),
+            "audio_lock_sha256": hashlib.sha256((ROOT / "audio.lock.json").read_bytes()).hexdigest(),
+            "audio_sha256": {str(p.relative_to(audio)): hashlib.sha256(p.read_bytes()).hexdigest()
+                             for p in sorted(audio.rglob("*")) if p.is_file()},
             "prepare_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             "overlay_sha256": {
                 str(path.relative_to(overlay)): hashlib.sha256(path.read_bytes()).hexdigest()

@@ -30,4 +30,6 @@
     <string name="roma_group">Group</string>
     <string name="roma_light_theme">Use light appearance</string>
     <string name="roma_dark_theme">Use dark appearance</string>
+    <string name="roma_audio_title">Audio</string>
+    <string name="roma_audio_subtitle">SSTV and walkie-talkie audio</string>
 </resources>
