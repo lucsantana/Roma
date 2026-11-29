@@ -1,0 +1,25 @@
+{
+  "brand": "#F14D25",
+  "light": {
+    "accent": "#B53112",
+    "background": "#F4F2EB",
+    "surface": "#FFFAF1",
+    "surfaceVariant": "#EBE9E0",
+    "text": "#20231F",
+    "muted": "#60655C",
+    "divider": "#D8D9CD",
+    "outgoing": "#FBE2D5",
+    "status": "#3C674F"
+  },
+  "dark": {
+    "accent": "#FF987A",
+    "background": "#191E1A",
+    "surface": "#242B25",
+    "surfaceVariant": "#303830",
+    "text": "#F4F2EB",
+    "muted": "#BAC2B4",
+    "divider": "#465043",
+    "outgoing": "#533024",
+    "status": "#A9D5B7"
+  }
+}

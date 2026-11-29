@@ -21,7 +21,7 @@ Validate BLE first, then LoRa independently, then the BLE–LoRa bridge. This or
 
 The physical test matrix covers Android-to-iPhone and iPhone-to-iPhone across multiple hardware generations. Record exact OS/build and app revisions during testing; keep personal device inventories and identifiers out of public reports.
 
-Two identical SX1276 915 MHz radios are planned but **not purchased**. Exact board revision, firmware and antenna compatibility remain unverified. A public/community network is **pending** and is not a prerequisite for controlled tests.
+Controlled acceptance requires two compatible radios running Meshtastic firmware. The initial adapter targets firmware 2.7.26.54e0d8d; exact board, firmware, region and antenna compatibility still require physical validation. A public/community network is **pending** and is not a prerequisite for controlled tests.
 
 ## First implementation boundary
 
