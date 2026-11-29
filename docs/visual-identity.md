@@ -17,6 +17,14 @@ The orange Roma symbol on a warm light field is the brand reference. The existin
 | Outgoing text bubble | #FBE2D5 | #533024 |
 | Positive status | #3C674F | #A9D5B7 |
 
+## Icons, launch and app-switcher cover
+
+The app icon uses the Roma symbol and brand orange on the paper background. Debug and release iOS builds select the same branded icon. Android provides legacy, adaptive and monochrome/themed versions; the symbol stays within the adaptive icon safe area.
+
+The iOS launch screen and opaque app-switcher privacy cover display the Roma symbol. The cover keeps the original synchronous lifecycle behavior so conversations stay hidden in snapshots. Android's system launch screen uses the same symbol and palette background. Light/dark launch surfaces are generated from the palette, alongside the existing native theme colors. No extra splash delay is introduced.
+
+Check the home-screen icon, cold launch and app switching on both platforms after updating. Verify the app-switcher cover still hides an open conversation. Development build numbers are advanced with this asset update so installed packages can refresh their cached presentation.
+
 ## Application rules
 
 - Start in light appearance. The header's moon/sun control selects dark/light and persists the preference. Android also retains its native appearance settings, including the explicit system-following option.

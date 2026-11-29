@@ -25,3 +25,11 @@ class PaletteContrastTests(unittest.TestCase):
                 for background in ("background", "surface", "surfaceVariant", "outgoing"):
                     with self.subTest(appearance=appearance, foreground=foreground, background=background):
                         self.assertGreaterEqual(contrast(palette[foreground], palette[background]), 4.5)
+
+    def test_ios_launch_alpha_is_a_normalized_decimal(self):
+        # CoreUI treats integer strings as 8-bit values: "1" becomes 1/255.
+        asset = Path(__file__).resolve().parents[1] / ".build/ios/bitchat/Assets.xcassets/RomaLaunchBackground.colorset/Contents.json"
+        for color in json.loads(asset.read_text())["colors"]:
+            alpha = color["color"]["components"]["alpha"]
+            self.assertIn(".", alpha)
+            self.assertEqual(float(alpha), 1.0)
