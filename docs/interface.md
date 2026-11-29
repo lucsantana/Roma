@@ -6,9 +6,9 @@ The main **ROMA** section is a unified inbox. It aggregates existing private con
 
 - **ROMA:** conversation list, latest-message previews, unread indicators, name/message search and an unread filter. New conversation opens the nearby-person picker.
 - **Bitchat:** the same existing Bitchat conversations, plus access to native channels, settings, verification and messaging features through the original workspace.
-- **Meshtastic:** a separate, explicitly unavailable radio area. It does not pretend to connect to hardware or deliver LoRa messages.
+- **Meshtastic:** Bluetooth radio selection, configuration download, existing channels/nodes and native text conversations. See the [radio integration and physical test plan](meshtastic.md).
 
-Currently all integrated conversations belong to Bitchat, so Roma and Bitchat inbox contents overlap. New network adapters must supply an explicit source label before their conversations can be aggregated. Do not infer network, identity verification or Roma membership from a nickname.
+The ROMA inbox aggregates the existing Bitchat conversations and the most recently used Meshtastic radio archive. Bitchat and Meshtastic remain distinct network identities. New network adapters must supply an explicit source label before their conversations can be aggregated. Do not infer network, identity verification or Roma membership from a nickname.
 
 The shell uses system typography, generous touch targets, rounded search and filter controls, muted surfaces and the logo-derived orange palette. Light appearance is the default, with a persistent dark option, with Portuguese and English text. The iOS ROMA presentation uses flat surfaces and private-text bubbles, retaining rich-text interactions and delivery details. See the [visual identity specification](visual-identity.md) for shared colors and usage rules.
 
@@ -37,7 +37,9 @@ The updated iOS and Android apps were installed as upgrades. An additional iOS i
 - Switch between all three network sections and return to a conversation.
 - Open native Bitchat channels/settings and confirm their functions remain reachable.
 - Check Portuguese/English, light/dark, larger text, keyboard and safe-area layout.
-- Verify Meshtastic never reports an active radio or delivery.
+- Verify Meshtastic only unlocks sending after configuration completes and distinguishes Bluetooth writes from routing acknowledgements.
 - Repeat foreground Android–iPhone BLE messaging without internet after installing the UI.
 
 Record actual results separately from successful compilation. Keep real contact names, messages, location data, device identifiers and screenshots containing them out of public artifacts; use an empty simulator or synthetic fixtures for visual review.
+
+The Meshtastic radio section is now implemented; its separate validation status and foreground limitations are recorded in [Meshtastic integration](meshtastic.md). Earlier inbox/theme validation is not evidence of physical LoRa acceptance.

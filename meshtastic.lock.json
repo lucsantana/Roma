@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "android": {
+    "artifact": "org.meshtastic:protobufs",
+    "version": "2.8.3",
+    "source": "https://github.com/meshtastic/protobufs"
+  },
+  "ios": {
+    "repository": "https://github.com/meshtastic/Meshtastic-Apple",
+    "revision": "6ae8269bf5df44526fe653b6ecb87b703d76a897",
+    "path": "MeshtasticProtobufs",
+    "swift_protobuf": "1.41.0",
+    "local_change": "Pin SwiftProtobuf exactly; generated models remain unchanged."
+  },
+  "target_firmware": "2.7.26.54e0d8d",
+  "api_reference": "https://meshtastic.org/docs/development/device/client-api/"
+}
