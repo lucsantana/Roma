@@ -32,6 +32,22 @@ class AudioTests(unittest.TestCase):
                             str(ROOT / "tests/audio_codec_test.cpp"), "-o", binary], check=True, env=env)
             subprocess.run([binary], check=True, timeout=60, env=env)
 
+    def test_audio_storage_and_permissions_are_integrated_without_an_open_pane(self):
+        android = ROOT / ".build/android/app/src/main"
+        ios = ROOT / ".build/ios/bitchat"
+        panic = (android / "java/com/bitchat/android/ui/ChatViewModel.kt").read_text()
+        self.assertIn("AudioViewModel.clearForPanic(getApplication())", panic)
+        self.assertIn("!audioHistoryCleared", panic)
+        self.assertIn("AudioViewModel.resumeAfterPanic()", panic)
+        panic_ios = (ios / "ViewModels/ChatViewModel.swift").read_text()
+        self.assertIn("try AudioArchive.shared.erase()", panic_ios)
+        self.assertIn("AudioSession.resumeAfterPanic()", panic_ios)
+        import plistlib
+        self.assertIn("NSPhotoLibraryAddUsageDescription", plistlib.loads((ios / "Info.plist").read_bytes()))
+        manifest = (android / "AndroidManifest.xml").read_text()
+        self.assertIn('android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"', manifest)
+        self.assertIn('android:allowBackup="false"', manifest)
+
     def test_generated_platforms_use_the_same_audio_core(self):
         for platform, relative in (("android", "app/src/main/cpp/roma"),
                                    ("ios", "localPackages/RomaAudioDSP/Sources")):

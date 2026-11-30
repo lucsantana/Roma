@@ -102,11 +102,11 @@ def configure_android(tree: Path) -> None:
                       '        <!-- Ensure smooth transitions -->')
     model = tree / "app/src/main/java/com/bitchat/android/ui/ChatViewModel.kt"
     replace_exact(model, '        val conversationsCleared =',
-                  '        org.roma.messenger.audio.AudioViewModel.clearForPanic()\n'
+                  '        val audioHistoryCleared = org.roma.messenger.audio.AudioViewModel.clearForPanic(getApplication())\n'
                   '        val radioHistoryCleared = org.roma.messenger.radio.MeshtasticViewModel.clearForPanic(getApplication())\n        val conversationsCleared =')
-    replace_exact(model, '        if (!conversationsCleared) {', '        if (!conversationsCleared || !radioHistoryCleared) {')
+    replace_exact(model, '        if (!conversationsCleared) {', '        if (!conversationsCleared || !radioHistoryCleared || !audioHistoryCleared) {')
     replace_exact(model, '        recreateMeshServiceAfterPanic()\n',
-                  '        org.roma.messenger.radio.MeshtasticViewModel.resumeAfterPanic()\n        recreateMeshServiceAfterPanic()\n')
+                  '        org.roma.messenger.audio.AudioViewModel.resumeAfterPanic()\n        org.roma.messenger.radio.MeshtasticViewModel.resumeAfterPanic()\n        recreateMeshServiceAfterPanic()\n')
     replace_exact(tree / "app/build.gradle.kts", 'applicationId = "com.bitchat.droid"', f'applicationId = "{APP_ID}"')
     replace_exact(tree / "app/build.gradle.kts", 'versionName = "2.0.3"', 'versionName = "0.1.0-dev"')
     replace_exact(tree / "app/build.gradle.kts", "versionCode = 40", "versionCode = 41")
@@ -114,6 +114,21 @@ def configure_android(tree: Path) -> None:
     replace_exact(main / "java/com/bitchat/android/MainActivity.kt",
                   "ChatScreen(viewModel = chatViewModel)",
                   "org.roma.messenger.RomaRoot(viewModel = chatViewModel) { ChatScreen(viewModel = chatViewModel) }")
+    replace_exact(main / "AndroidManifest.xml", '    <uses-permission android:name="android.permission.CAMERA" />',
+                  '    <uses-permission android:name="android.permission.CAMERA" />\n'
+                  '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />')
+    # Reuse the existing QR renderer/scanner for audio-key pairing, without identity verification.
+    verification = main / "java/com/bitchat/android/ui/VerificationSheet.kt"
+    replace_exact(verification, 'private fun QRCodeImage(data: String, size: Dp)', 'internal fun QRCodeImage(data: String, size: Dp)')
+    replace_exact(verification, 'private fun ScannerView(\n    onScan: (String) -> Unit\n)',
+                  'internal fun ScannerView(\n    onScan: (String) -> Unit,\n    onUnavailable: () -> Unit = {}\n)')
+    replace_exact(verification, '    val onCodeState = rememberUpdatedState(onScan)',
+                  '    val unavailableState = rememberUpdatedState(onUnavailable)\n    val onCodeState = rememberUpdatedState(onScan)')
+    replace_exact(verification, 'Log.w("VerificationSheet", "Failed to bind camera: ${it.message}")',
+                  'Log.w("VerificationSheet", "Failed to bind camera: ${it.message}")\n                    unavailableState.value()')
+    replace_exact(verification, '            cameraExecutor.shutdown()', '            cameraExecutor.shutdown()\n            analyzer.close()')
+    replace_exact(verification, '    @ExperimentalGetImage\n    override fun analyze',
+                  '    fun close() { scanner.close() }\n\n    @ExperimentalGetImage\n    override fun analyze')
     preference = main / "java/com/bitchat/android/ui/theme/ThemePreference.kt"
     replace_exact(preference, "ThemePreference.System", "ThemePreference.Light", 3)
     for path in (main / "res").glob("values*/strings.xml"):
@@ -193,9 +208,9 @@ def configure_ios(tree: Path) -> None:
                   '.product(name: "BitLogger", package: "BitLogger"),\n                .product(name: "MeshtasticProtobufs", package: "MeshtasticProtobufs"),\n                .product(name: "RomaAudioDSP", package: "RomaAudioDSP")')
     model = tree / "bitchat/ViewModels/ChatViewModel.swift"
     replace_exact(model, '            wipeMedia: livePanicRecoveryOperations.wipeMedia,',
-                  '            wipeMedia: { intent in\n                try livePanicRecoveryOperations.wipeMedia(intent)\n                try RadioArchive.erase(defaults: .standard)\n            },')
+                  '            wipeMedia: { intent in\n                try livePanicRecoveryOperations.wipeMedia(intent)\n                try RadioArchive.erase(defaults: .standard)\n                try AudioArchive.shared.erase()\n            },')
     replace_exact(model, '            complete: livePanicRecoveryOperations.complete',
-                  '            complete: {\n                try livePanicRecoveryOperations.complete()\n                MeshtasticSession.resumeAfterPanic()\n            }')
+                  '            complete: {\n                try livePanicRecoveryOperations.complete()\n                AudioSession.resumeAfterPanic()\n                MeshtasticSession.resumeAfterPanic()\n            }')
     replace_exact(model, '        let recoveryIntent = panicRecoveryOperations.begin()',
                   '        let recoveryIntent = panicRecoveryOperations.begin()\n        AudioSession.stopForPanic()\n        MeshtasticSession.stopForPanic()')
     configure_ios_ble_discovery(tree)
@@ -217,6 +232,7 @@ def configure_ios(tree: Path) -> None:
         data = plistlib.loads(path.read_bytes())
         data["CFBundleDisplayName"] = "ROMA Dev"
         if path.name == "Info.plist" and path.parent.name == "bitchat":
+            data["NSPhotoLibraryAddUsageDescription"] = "ROMA saves SSTV images to Photos only when you choose Save to Photos."
             data["NSMicrophoneUsageDescription"] = "ROMA uses the microphone to receive SSTV images and audio text, record voice notes and use live push-to-talk."
         for key, value in data.items():
             if key.startswith("NS") and key.endswith("UsageDescription") and isinstance(value, str):
