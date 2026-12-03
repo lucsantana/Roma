@@ -2,6 +2,8 @@
 
 Roma's original code remains GPL-3.0-or-later. This does not replace third-party licenses or copyright notices.
 
+The audio demonstration vendors the Rattlegram v1.19 C++ modem by Ahmet Inan (`4df0f3af3c6da63f0d70512392e80c7a31b72099`, 0BSD) under `shared/audio/vendor/rattlegram`, preserving its copyright headers and LICENSE. `audio.lock.json` records original/modified encoder hashes: the sole local encoder patch removes the unused optional font-based fancy-header renderer and its font bitmap; that font asset is not bundled. No upstream Android UI is copied. `shared/audio/Robot36.hh` adapts Robot 36 timing and the FM filter approach from Ahmet Inan's 2011 CC0 implementation (`xdsopl/robot36`, `5860ded4716170b562c3e915c7eebb879742dcd4`); the CC0 text is retained in `shared/audio/ROBOT36-CC0.txt`. Roma's wrappers, UI and integration retain the repository GPL license.
+
 | Component | Pinned revision | License evidence |
 | --- | --- | --- |
 | [Bitchat Apple](https://github.com/permissionlesstech/bitchat) | `04995f68e470a18d1fc99f86fa326c2a87bab4f2` | Repository `LICENSE`: Unlicense; retain notices and package licenses. |

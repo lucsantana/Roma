@@ -1,0 +1,63 @@
+{
+  "repository": "https://github.com/aicodix/rattlegram",
+  "revision": "4df0f3af3c6da63f0d70512392e80c7a31b72099",
+  "license": "0BSD",
+  "files": {
+    "LICENSE": "7c3c1e4d95d4c718f6e126c739c767c87866188131333f49500e48ae1abb6ab3",
+    "avx2.hh": "bad666d0e020864609e145b4e0e1a0acf9d187dddda7961c3d45206f191a829e",
+    "bip_buffer.hh": "84771a0df74b0ca454766c1b6259a9c3d047ae9013f97f4a4a09b2e92f188f83",
+    "bitman.hh": "bbbe9b9f6d7b236b2846d1213f38dd8b1e7d06386b0896f970e0c7a63134faa5",
+    "blockdc.hh": "16bd5720bd324059547ed5b1a8b6bc9d9d358a3a34451fb000432422ef911c1e",
+    "bose_chaudhuri_hocquenghem_encoder.hh": "a31350e18f137ae9ac99c16b692426d7411928eb689d378b0421d94cf639cd47",
+    "coeffs.hh": "b1bfccabc3c2ea738f6bc864adacb8e48439fae2fa3accb2c851b326b9f0356f",
+    "complex.hh": "4fba3df5261aaf9386e62be19799816bc1a20c263a1a6257d95ec63caf247f6a",
+    "const.hh": "4c450a305e2583c16aeef5b4f6fd3aeb95a3da0a62a840547b117d2af4a275f4",
+    "crc.hh": "ce21b8e6264cffe7150b480ccf71941a2ae6fbe258346ffc5975fa51bd0e971a",
+    "decibel.hh": "defd9a7c21aaaf2b60e1867ff2abb6ccb2b00fe0eb8573f6f61e500d25858bf5",
+    "decoder.hh": "906a1a60dc4969f532eb67e39c5528bf6c6c4277483f69aa59c930313b011ed6",
+    "delay.hh": "0762eb5adddae4e05aa7b96873a19967a2bbcd454adc6204d89ecfd3a7cc363d",
+    "encoder.hh": "127d9a973de7e19e2c830308bb38e8bff3b0c79ce94e676d1794a543ef6b3171",
+    "exp.hh": "adb7ef3c6ded0f8d19c0e51cb64443ffedbef558e3f042527d24c3fe89cca544",
+    "fft.hh": "63a7aec82ed9e2c8fb1008817727dcffefac73c91b51d00049eb4000b990c442",
+    "filter.hh": "55405f56b47060e452dd8c55feb2004b12d90a2abb41138e30d92f482781c220",
+    "hilbert.hh": "7d077e59e6e6b6f8bd039e33e01ca128af863a245a8fa3d8463f76d2d878e49b",
+    "image.hh": "de4fcef6a10beecd3dc882ea0de22ad23ffef8ff02eff961c508f5ee73a02fe5",
+    "kahan.hh": "a5f8484f11e06d948b7da32848881f0276e988428aa3a06d61be65642a975389",
+    "mls.hh": "f6b4226fbde99a524cdf3626ed1fb2e4f33bdbbd8859d95c1778c0700f84be7d",
+    "neon.hh": "d283d035c3524d6e35b35395439fc78b94dc53af0ce9a7de5e5bea68429fea97",
+    "osd.hh": "fb385202b232076c5dc317662e78cf619121d0195745db6fa616c547e2fb0bcb",
+    "papr.hh": "02377ee84ebb43539d3c80cbf06735dba27e578fb150e60d367f20a543d58c42",
+    "phasor.hh": "aac679962e3c3c25075fffabd8b696d2b52e2126576c52113ba2cc444b94d1a7",
+    "polar.hh": "8087ed48d64d4da3160b469b5836c77590e2ed0df4338a7f1a62f44b07f34dc8",
+    "polar_encoder.hh": "26710eeee683b7531ba3ae8e722605dda5e8708d5b40ce9d5d7228d12f8b801f",
+    "polar_helper.hh": "a419f0b860f6181bcb0ab7bd1ae48711a7168018d7035a10d0c49422784a929b",
+    "polar_list_decoder.hh": "de5870f7e4c7061014989f22f26ff79caa0a2a9ce8712a57262f6b3df34ca871",
+    "polar_tables.hh": "1e0b551a6c1c948611b84c0fbb8299c9242cdf63664a35cc75319733b4803123",
+    "psk.hh": "8301a8dd5288fe95dd297232e080621cb412247f01299c1b54d953a035267218",
+    "quick.hh": "083f75a85b4593679f465d8ceabf2cc89bc5f4bdff128b5c30b4266712a39e03",
+    "schmidl_cox.hh": "7fd609b1c1027ff672374aebbb966b793004f8da1e51c390a0a96c931ba51468",
+    "simd.hh": "0927c513038a670669577c9778816261c231559523c87bd0b6b1b434ce7c896a",
+    "sma.hh": "beb83da60a1829ab02ffe8298a5540ced236fdf26fe49ca33d5efa2d1b75bacb",
+    "sort.hh": "bd0c77f23a65ddcd901a8a616d15a85d0fedb0afc4fd2ba6cb33424d8ab5f637",
+    "sse4_1.hh": "7f77747046e970a7040cff86cf16696c7839d69ffe815be690459584902761b3",
+    "swa.hh": "66f3af91a466d10fb33355ebdc0895810335a4b76ca2086fca763d4bbf3924a5",
+    "theil_sen.hh": "95136c81390f280d27f6bd901c4849ec706cd3fd5898eee5a6daca92a735edfe",
+    "trigger.hh": "87b9b138f7e5ca98fa1905ebe6085e824554dab95b55b3a6b655af76524f7393",
+    "unit_circle.hh": "918c4d95fac5574967e93a00a84cda1d16e2db4f76970a20da112db1493aa22b",
+    "utils.hh": "a131fc730d776304d02386ac820b80491bd9c98a09d5d760d0d38f862678cf78",
+    "window.hh": "f44793dd72a99f3ab66e55d2bb71255b20d3d7d457ea24151a49107860af437c",
+    "xorshift.hh": "f1f269b742d792773a69d907d3bc02489594fcb47ee538433ed6b13d5c35d764"
+  },
+  "patches": {
+    "encoder.hh": {
+      "upstream_sha256": "41a6bb96591571a69585b6cdab7825ef20e0921e475b52b4f4db3ca5e01ca271",
+      "change": "Remove unused optional font-based fancy-header rendering; modem wave format unchanged when disabled."
+    }
+  },
+  "sstv_reference": {
+    "repository": "https://github.com/xdsopl/robot36",
+    "revision": "5860ded4716170b562c3e915c7eebb879742dcd4",
+    "license": "CC0-1.0",
+    "use": "Robot36.hh adapts timing and FM filter approach; original headers retained in reference source, full CC0 text included."
+  }
+}

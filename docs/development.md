@@ -17,6 +17,8 @@ Edit `apps/*/overlay/` for Roma source additions and `scripts/prepare.py` for ex
 
 Use JDK 21, Android platform API 37 (`platforms;android-37.0` in SDK Manager) and build tools 37.0.0, matching the pinned upstream catalog. Open `.build/android` in Android Studio or configure an SDK using `ANDROID_HOME`/local properties, then:
 
+The shared audio codecs also require Android NDK `28.2.13676358` and CMake `3.22.1` (install with SDK Manager). The local Swift package builds the same C++17 sources on Apple platforms.
+
 ```sh
 cd .build/android
 ./gradlew :app:assembleDebug :app:testDebugUnitTest

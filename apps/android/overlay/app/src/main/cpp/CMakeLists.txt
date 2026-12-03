@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(roma_audio LANGUAGES CXX)
+add_library(roma_audio SHARED AudioJni.cpp roma/RomaAudio.cpp)
+target_compile_features(roma_audio PRIVATE cxx_std_17)
+target_compile_options(roma_audio PRIVATE -O2)
+target_link_options(roma_audio PRIVATE "-Wl,-z,max-page-size=16384")

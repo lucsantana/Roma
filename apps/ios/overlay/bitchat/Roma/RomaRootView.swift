@@ -8,12 +8,12 @@ private func romaText(_ key: String) -> String {
 }
 
 private enum RomaNetwork: String, CaseIterable {
-    case roma = "ROMA", bitchat = "Bitchat", meshtastic = "Meshtastic"
+    case roma = "ROMA", bitchat = "Bitchat", meshtastic = "Meshtastic", audio = "Áudio"
     var icon: String {
-        switch self { case .roma: return "bubble.left.and.bubble.right"; case .bitchat: return "antenna.radiowaves.left.and.right"; case .meshtastic: return "radio" }
+        switch self { case .roma: return "bubble.left.and.bubble.right"; case .bitchat: return "antenna.radiowaves.left.and.right"; case .meshtastic: return "radio"; case .audio: return "waveform" }
     }
     var subtitle: String {
-        switch self { case .roma: return "roma_all_networks"; case .bitchat: return "roma_bluetooth_network"; case .meshtastic: return "roma_lora_network" }
+        switch self { case .roma: return "roma_all_networks"; case .bitchat: return "roma_bluetooth_network"; case .meshtastic: return "roma_lora_network"; case .audio: return "roma_audio_subtitle" }
     }
 }
 
@@ -126,7 +126,8 @@ struct RomaRootView<Content: View>: View {
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 header
-                if network == .meshtastic { MeshtasticPane(radio: radio) }
+                if network == .audio { AudioPane() }
+                else if network == .meshtastic { MeshtasticPane(radio: radio) }
                 else { inboxContent }
             }
             Divider()
@@ -172,7 +173,7 @@ struct RomaRootView<Content: View>: View {
                 Image(systemName: darkAppearance ? "sun.max" : "moon")
                     .font(.title3).frame(width: 44, height: 44)
             }.buttonStyle(.plain).accessibilityLabel(romaText(darkAppearance ? "roma_light_theme" : "roma_dark_theme"))
-            if network != .meshtastic {
+            if network == .roma || network == .bitchat {
                 Button { showPeople = true } label: {
                     Image(systemName: "square.and.pencil").font(.title3)
                         .frame(width: 46, height: 46).background(accent.opacity(0.10), in: Circle())
