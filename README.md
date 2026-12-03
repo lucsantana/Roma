@@ -26,7 +26,7 @@ This is not yet the complete Roma messenger. Roma-specific identity/history, ful
 
 The [visual identity](docs/visual-identity.md) defines the logo-derived palette shared by Android and iOS.
 
-The [Audio demonstration](docs/audio.md) adds a separate native tab for Robot 36 SSTV images and Rattlegram-compatible text through speakers/microphones or compatible system USB audio interfaces. Text offers optional shared-key AES-GCM encryption; SSTV is explicitly open. Physical acoustic/USB/radio acceptance and automatic PTT control are not established by this implementation.
+The [Audio demonstration](docs/audio.md) adds a separate native tab for Robot 36 SSTV images and Rattlegram-compatible text through speakers/microphones or compatible system USB audio interfaces. Separate encrypted/open text conversations use optional shared-key AES-GCM; SSTV is explicitly open. Audio includes protected local history, a gallery, QR key pairing and a receive inactivity timeout. The [delivery and validation record](docs/audio.md#delivery-and-validation-record-2026-12-02) distinguishes automated checks and partial device checks from the remaining cross-phone/USB/radio acceptance. Automatic PTT control is not implemented.
 
 ## Get started
 

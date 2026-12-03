@@ -6,7 +6,7 @@ The **Audio / Áudio** tab is a foreground, offline demonstration on Android and
 
 - **Photo / SSTV:** select a local photo or the built-in color chart. Images are letterboxed to 320 × 240 and transmitted as Robot 36 color SSTV in approximately 37 seconds. Reception requires starting the receiver before the image header. The received image appears progressively. This analog mode is always open, has no sender authentication and does not reproduce the source file byte-for-byte.
 - **Text / Rattlegram:** uses the pinned Rattlegram COFDMTV modem, differential QPSK and polar error correction. Open messages support up to 170 UTF-8 bytes and interoperate at the modem/text level with upstream Rattlegram. The fixed transmitted callsign is `ROMA`, not a verified identity. Upstream's optional spectrum-font decoration is omitted.
-- **Encryption:** enabled by default for text. AES-256-GCM packets are armored as `R1:` plus Base64 of `nonce[12] || ciphertext || tag[16]`, with UTF-8 AAD `ROMA-AUDIO-1`. The encrypted limit is 95 UTF-8 bytes. Configure the same randomly generated 32-byte Base64 key on both phones through a trusted channel. This is a shared-key demonstration, not verified ROMA account pairing. The toggle selects outbound protection; received messages always show their actual protection status. Invalid encrypted packets never become plaintext. Upstream Rattlegram can relay/display the armored packet but cannot decrypt it.
+- **Encryption:** enabled by default for text. AES-256-GCM packets are armored as `R1:` plus Base64 of `nonce[12] || ciphertext || tag[16]`, with UTF-8 AAD `ROMA-AUDIO-1`. The encrypted limit is 95 UTF-8 bytes. Configure the same randomly generated 32-byte Base64 key on both phones through a trusted channel. This is a shared-key demonstration, not verified ROMA account pairing. Choosing the Encrypted or Open conversation determines outbound protection; received messages always show their actual protection status. Invalid encrypted packets never become plaintext. Upstream Rattlegram can relay/display the armored packet but cannot decrypt it.
 
 `R1:` is reserved and cannot begin an open message. Nonces are random. Each running session rejects the last 256 successfully authenticated encrypted packets it has seen; this bounded in-memory protection is not durable replay prevention. Do not treat this demo as the final ROMA transport protocol.
 
@@ -27,6 +27,23 @@ Emergency cleanup stops audio, invalidates pending file operations and deletes A
 Automatic screen locking is suppressed during transmission (including encoding) and reception; the prior setting is restored on completion, cancellation, error or leaving Audio. Manual lock, backgrounding and audio interruption still stop the operation. Scrolling, progress and Stop remain available; changing active audio mode or settings requires stopping first.
 
 Reception ends after **60 seconds without recognized data**, returning to Ready with an inactivity message and releasing the microphone. SSTV line progress and recognized Rattlegram frames reset the monotonic deadline. A recognized frame with a wrong encryption key resets it but is rejected and never shown as plaintext. Ambient sound/voices do not reset it. Listening is always started manually, including after a transmission. Finished playback means **Transmitted — delivery not confirmed**, not reception or reading.
+
+## Delivery and validation record (2026-12-02)
+
+[PR #17](https://github.com/lucsantana/Roma/pull/17) delivers the Audio workspace described above. The validated application revision is `9978cc0`; later documentation-only commits do not add new application behavior.
+
+| Evidence | Confirmed result |
+| --- | --- |
+| Automated integration and codec checks | 15 passed; includes source integrity and native preparation/panic integration |
+| Android build and full unit suite | APK built; 712 tests, zero failures/errors, three skipped |
+| iOS build and Audio tests | Simulator and signed device builds succeeded; eight Audio tests passed |
+| CI for the application revision | [Run 46465464953](https://github.com/lucsantana/Roma/actions/runs/46465464953): integration, Android and iOS passed |
+| Device installation | Galaxy S23 and iPhone 13 Pro updated without uninstalling or clearing data; native launch commands succeeded |
+| Galaxy S23 foreground checks | Audio workspace opened without a storage error; screen-on flags were present during receive/transmit and released afterward; inactive reception ended; a local SSTV test-chart transmission created exactly one image record |
+
+The physical checks did not continuously sample exact timeout/transmission duration or prove delivery to another phone. The device returned to its normal automatic lock behavior after the operation. Gallery detail/Photos export, cross-phone QR pairing and audio reception, iOS behavioral acceptance, USB interfaces and over-the-air radio tests remain open in [#12](https://github.com/lucsantana/Roma/issues/12) and [#13](https://github.com/lucsantana/Roma/issues/13). Merging the implementation does not mark these acceptance cases complete. Raw logs, keys, signing artifacts and device identifiers stay local.
+
+Future audio recording/retransmission is [#18](https://github.com/lucsantana/Roma/issues/18). Independent conversation keys and their storage/identification/migration design are [#19](https://github.com/lucsantana/Roma/issues/19); the current implementation retains one shared transmission key.
 
 ## Two-phone test
 
