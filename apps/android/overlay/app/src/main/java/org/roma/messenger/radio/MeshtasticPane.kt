@@ -18,25 +18,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.util.Date
+import org.roma.messenger.MessageParts
+import org.roma.messenger.LimitedMessageField
 
 @SuppressLint("MissingPermission")
 @Composable
-fun MeshtasticPane(radio: MeshtasticViewModel) {
+@OptIn(ExperimentalMaterial3Api::class)
+fun MeshtasticPane(radio: MeshtasticViewModel, choosingDestination: Boolean, onDestination: () -> Unit) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    var draft by rememberSaveable { mutableStateOf("") }
+    var channelMenu by remember { mutableStateOf(false) }
     var channel by rememberSaveable { mutableIntStateOf(0) }
     val colors = MaterialTheme.colorScheme
-    fun openThread(id: String) { selected = id; draft = ""; radio.markRead(id) }
+    fun openThread(id: String) { selected = id; onDestination(); radio.markRead(id) }
+    LaunchedEffect(choosingDestination) { if (choosingDestination) selected = null }
     LaunchedEffect(radio.requestedThread) {
         radio.requestedThread?.let { openThread(it); radio.requestedThread = null }
     }
     LaunchedEffect(radio.channels) { if (channel !in radio.channels) channel = radio.channels.keys.minOrNull() ?: 0 }
     LaunchedEffect(radio.messages.lastOrNull()?.id, selected) { selected?.let(radio::markRead) }
-    Column(Modifier.fillMaxSize().then(if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) Modifier.imePadding() else Modifier).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (selected == null) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text(radio.radioName, style = MaterialTheme.typography.titleMedium); Text(radio.state, style = MaterialTheme.typography.bodySmall) }
             if (radio.ready || radio.state == "Conectando" || radio.state == "Carregando configuração") TextButton(onClick = { radio.disconnect(); selected = null }) { Text("Desconectar") }
-            else TextButton(onClick = { selected = null; draft = ""; radio.scan() }, enabled = !radio.scanning) { Text(if (radio.scanning) "Buscando…" else "Buscar rádio") }
+            else TextButton(onClick = { radio.scan() }, enabled = !radio.scanning) { Text(if (radio.scanning) "Buscando…" else "Conectar rádio") }
         }
         radio.error?.let { Text(it, Modifier.padding(horizontal = 20.dp), color = colors.error, style = MaterialTheme.typography.bodySmall) }
         val thread = selected
@@ -56,12 +60,23 @@ fun MeshtasticPane(radio: MeshtasticViewModel) {
                     }
                 }
             }
+            val target = if (thread.startsWith("c:")) thread.substringAfter(':').toIntOrNull() ?: channel else channel
+            val limit = radio.textLimit(thread, target)
+            val draft = radio.draft(thread)
+            val pending = radio.pendingBatch(thread)
+            if (radio.activeBatch != null) TextButton({ radio.stopSequence() }) { Text("Parar sequência") }
+            else if (pending != null) Row {
+                TextButton({ radio.resume(pending) }, enabled = radio.canResumeBatch) { Text("Retomar envio") }
+                TextButton({ radio.discardBatch(pending) }) { Text("Descartar restantes") }
+            }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(draft, { draft = it }, placeholder = { Text("Mensagem (até 200 bytes)") }, modifier = Modifier.weight(1f), maxLines = 4, shape = RoundedCornerShape(20.dp))
+                key(thread) {
+                    LimitedMessageField(draft, { radio.setDraft(thread, it) }, limit, radio.multiple, Modifier.weight(1f))
+                }
                 IconButton(onClick = {
-                    radio.send(draft, thread, if (thread.startsWith("c:")) thread.substringAfter(':').toIntOrNull() ?: channel else channel)
-                    if (radio.error == null) draft = ""
-                }, enabled = radio.ready && draft.isNotBlank() && draft.encodeToByteArray().size <= 200) { Icon(Icons.AutoMirrored.Outlined.Send, "Enviar por Meshtastic") }
+                    if (radio.send(draft, thread, target)) radio.setDraft(thread, "")
+                }, enabled = radio.ready && radio.activeBatch == null && draft.isNotBlank() &&
+                    MessageParts.split(draft, limit, radio.multiple) != null) { Icon(Icons.AutoMirrored.Outlined.Send, "Enviar por Meshtastic") }
             }
         } else {
             LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -69,9 +84,15 @@ fun MeshtasticPane(radio: MeshtasticViewModel) {
                 items(radio.radios, key = { it.address }) { device -> TextButton(onClick = { radio.connect(device) }) { Text(runCatching { device.name }.getOrNull() ?: "Meshtastic") } }
                 if (radio.ready) {
                     item { Text(radio.radioSettings, style = MaterialTheme.typography.bodySmall) }
-                    item { Text("Canal para mensagens individuais", style = MaterialTheme.typography.labelLarge) }
-                    items(radio.channels.keys.sorted(), key = { "selector:$it" }) { index ->
-                        FilterChip(channel == index, { channel = index }, label = { Text(radio.channels[index] ?: "Canal $index") })
+                    item {
+                        Box {
+                            TextButton({ channelMenu = true }) { Text("Canal de mensagens diretas: ${radio.channels[channel].orEmpty()}") }
+                            DropdownMenu(channelMenu, { channelMenu = false }) {
+                                for ((id, label) in radio.channels.toSortedMap()) {
+                                    DropdownMenuItem(text = { Text(label) }, onClick = { channel = id; channelMenu = false })
+                                }
+                            }
+                        }
                     }
                     item { Text("Canais", style = MaterialTheme.typography.titleMedium) }
                     items(radio.channels.keys.sorted(), key = { "channel:$it" }) { index ->
@@ -82,14 +103,12 @@ fun MeshtasticPane(radio: MeshtasticViewModel) {
                         TextButton(onClick = { openThread("n:${node.number}") }) { Text(node.name) }
                     }
                 }
-                if (radio.threads.isNotEmpty()) item { Text("Conversas Meshtastic", style = MaterialTheme.typography.titleMedium) }
-                items(radio.threads, key = { "thread:${it.id}" }) { item ->
+                if (!choosingDestination && radio.threads.isNotEmpty()) item { Text("Conversas Meshtastic", style = MaterialTheme.typography.titleMedium) }
+                items(if (choosingDestination) emptyList() else radio.threads, key = { "thread:${it.id}" }) { item ->
                     TextButton(onClick = { openThread(item.id) }) {
                         Column(Modifier.fillMaxWidth()) { Text(item.name); Text(item.last.text, maxLines = 1, color = colors.onSurfaceVariant); Text("Meshtastic", style = MaterialTheme.typography.labelSmall) }
                     }
                 }
-                item { Text("Conecte um rádio com firmware Meshtastic e aceite o pareamento Bluetooth se solicitado. Para conversar por LoRa, os rádios precisam de configurações compatíveis e antenas adequadas.", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
-                item { Text("Mensagens individuais exigem PKI Meshtastic; se faltarem chaves, o envio falha. Canais usam a proteção configurada no rádio. Envio ao rádio, ACK da rede e leitura são estados diferentes. Esta integração não faz ponte automática com o Bitchat.", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
             }
         }
     }

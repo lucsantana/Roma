@@ -23,6 +23,27 @@ class AudioArchiveTest {
     @Before fun setup() { root=Files.createTempDirectory("roma-audio-test").toFile(); AudioArchive.resume() }
     @After fun cleanup() { root.deleteRecursively(); AudioArchive.resume() }
     private fun archive() = AudioArchive(root, {cipher}) {cipher.available}
+    @Test fun sequenceRecoversUncertainPartAndRetainsOriginalNumbering() {
+        val archive = archive()
+        val epoch = archive.epoch
+        archive.settings(epoch)
+        val entry = AudioEntry(outgoing = true, encrypted = false, text = "1/2 sintético", state = "Transmitindo")
+        archive.saveSequence(AudioSequence(listOf("1/2 sintético", "2/2 restante"), 1, null, entry), "open", epoch)
+        val restored = requireNotNull(archive.sequence("open", epoch))
+        assertEquals("2/2 restante", restored.parts[restored.next])
+        assertNull(restored.inFlight)
+        val page = archive.page("open", null, epoch)
+        assertEquals(entry.id, page.single().id)
+        assertEquals("Resultado desconhecido — envio interrompido", page.single().state)
+        val second = AudioEntry(outgoing = true, encrypted = false, text = "2/2 restante", state = "Transmitindo")
+        val reserved = restored.copy(next = 2, inFlight = second)
+        archive.reserveSequence(restored, reserved, "open", epoch)
+        assertThrows(IllegalStateException::class.java) { archive.reserveSequence(restored, reserved, "open", epoch) }
+        archive.finishSequence(reserved, "open", second.copy(state = "Transmitida"), epoch)
+        assertNull(archive.sequence("open", epoch))
+        assertEquals(2, archive.page("open", null, epoch).size)
+    }
+
     @Test fun idleDeadlineAndPairing() {
         val idle=AudioIdleDeadline(1000)
         assertFalse(idle.expired(60999)); assertTrue(idle.expired(61000))

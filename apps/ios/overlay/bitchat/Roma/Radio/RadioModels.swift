@@ -13,6 +13,8 @@ struct RadioMessage: Identifiable, Codable {
     let outgoing: Bool
     var status: String
     var unread: Bool
+    var batch: String? = nil
+    var protection: String? = nil
     var thread: String { to == UInt32.max ? "c:\(channel)" : "n:\(outgoing ? to : from)" }
 }
 struct RadioNode: Identifiable, Codable {

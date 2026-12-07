@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import CoreBluetooth
 import Combine
+import CryptoKit
 import Foundation
 import MeshtasticProtobufs
 
@@ -21,6 +22,10 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
     @Published private(set) var scanning = false
     @Published private(set) var error: String?
     @Published var requestedThread: String?
+    @Published private(set) var multiple = UserDefaults.standard.bool(forKey: "roma.mesh.multiple")
+    @Published private(set) var activeBatch: String?
+    @Published private var awaitingQueue: UInt32?
+    private var queueDeadline: Task<Void, Never>?
     @Published private(set) var radioName = "Meshtastic"
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
@@ -29,7 +34,96 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
     private var configID: UInt32 = 0
     private var hopLimit: UInt32 = 3
     @Published private(set) var radioSettings = ""
+    @Published private(set) var owner: User?
+    @Published private(set) var lora: Config.LoRaConfig?
+    @Published private(set) var editableChannels: [Int32: Channel] = [:]
+    @Published private(set) var adminStatus: String?
+    @Published private(set) var adminBusy = false
+    @Published private(set) var configRevision = 0
+    private var managed = false
+    private var adminFrames: [(Foundation.Data, UInt32)] = []
+    private var adminFlight: UInt32?
+    private var adminDeadline: Task<Void, Never>?
+    private var review: (key: String, node: UInt32, edit: RadioEdit)?
     private var myNode: UInt32 = 0
+    var canEdit: Bool { ready && !managed && !adminBusy }
+    var needsReview: Bool { review != nil && review?.key == archiveKey && !ready }
+    private var lastRadio: CBPeripheral?
+
+    func reconnectForReview() {
+        if needsReview, let lastRadio { connect(lastRadio) }
+    }
+
+    func applyEdit(_ edit: RadioEdit, revision: Int) {
+        guard canEdit, revision == configRevision, activeBatch == nil, writes.isEmpty,
+              let key = archiveKey, let peripheral else {
+            adminStatus = "Aguarde ou recarregue a configuração do rádio."
+            return
+        }
+        let commands = edit.commands
+        if commands.isEmpty { adminStatus = "Nenhuma alteração."; return }
+        do {
+            var ids = Set(messages.map(\.packetID))
+            let frames = try commands.map { command -> (Foundation.Data, UInt32) in
+                var id = UInt32.random(in: 1...UInt32.max)
+                while !ids.insert(id).inserted { id = UInt32.random(in: 1...UInt32.max) }
+                var data = DataMessage(); data.portnum = .adminApp; data.payload = try command.serializedData()
+                var packet = MeshPacket(); packet.id = id; packet.to = myNode; packet.decoded = data
+                packet.wantAck = true; packet.priority = .reliable
+                var frame = ToRadio(); frame.packet = packet
+                let bytes = try frame.serializedData()
+                guard bytes.count <= peripheral.maximumWriteValueLength(for: .withResponse) else {
+                    throw RadioEditError("A conexão Bluetooth não comporta esta alteração.")
+                }
+                return (bytes, id)
+            }
+            adminBusy = true; error = nil
+            adminStatus = "Salvando configuração no rádio…"
+            review = (key, myNode, edit)
+            adminFrames = frames
+            pump()
+        } catch { adminStatus = error.localizedDescription }
+    }
+
+    private func stopAdmin() {
+        if adminBusy { adminStatus = "Resultado parcial ou incerto. Reconecte o mesmo rádio para conferir." }
+        adminBusy = false; adminFrames = []; adminFlight = nil
+        adminDeadline?.cancel(); adminDeadline = nil
+    }
+
+    private func adminWritten(_ id: UInt32) {
+        adminDeadline?.cancel()
+        adminDeadline = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            guard let self, !Task.isCancelled, self.adminFlight == id else { return }
+            self.stopAdmin()
+            self.disconnect()
+        }
+    }
+
+    private func adminResult(_ id: UInt32, accepted: Bool) {
+        guard adminFlight == id else { return }
+        adminFlight = nil; adminDeadline?.cancel(); adminDeadline = nil
+        guard accepted else {
+            stopAdmin()
+            disconnect()
+            return
+        }
+        if adminFrames.isEmpty { reloadRadio() }
+    }
+
+    private func reloadRadio() {
+        ready = false; configSent = false
+        owner = nil; lora = nil; editableChannels = [:]; channels = [:]; managed = false
+        configID = UInt32.random(in: 1...UInt32.max)
+        state = "Conferindo configuração"
+        adminStatus = "Conferindo alterações no mesmo rádio…"
+        if let bytes = try? RadioCodec.config(configID) {
+            writes.append((bytes, nil))
+            deadline("Reconecte o mesmo rádio para conferir a configuração.", seconds: 30)
+            pump()
+        } else { disconnect() }
+    }
     private var configSent = false
     private var reading = false
     private var writes: [(Foundation.Data, UInt32?)] = []
@@ -37,6 +131,9 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
     private var timer: Task<Void, Never>?
     private var scanTask: Task<Void, Never>?
     private var archiveKey: String?
+    @Published private var drafts: [String: String] = [:]
+    func draft(_ thread: String) -> String { drafts[(archiveKey ?? "") + ":" + thread] ?? "" }
+    func setDraft(_ text: String, thread: String) { drafts[(archiveKey ?? "") + ":" + thread] = text }
     private var archiveHealthy = true
 
     override init() {
@@ -62,7 +159,8 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         panicBlocked = true
         for session in sessions.allObjects {
             session.disconnect(); session.messages = []; session.nodes = []; session.channels = [:]
-            session.archiveKey = nil; session.radioName = "Meshtastic"
+            session.review = nil; session.lastRadio = nil; session.adminStatus = nil
+            session.drafts = [:]; session.archiveKey = nil; session.radioName = "Meshtastic"; session.multiple = false
         }
     }
     static func resumeAfterPanic() { panicBlocked = false }
@@ -79,45 +177,145 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         guard !Self.panicBlocked else { error = "Limpeza de dados pendente."; return }
         guard central.state == .poweredOn else { error = "Ative o Bluetooth."; return }
         disconnect(); central.stopScan(); scanning = false; radios = []
-        peripheral = radio; radio.delegate = self; radioName = radio.name ?? "Meshtastic"
+        peripheral = radio; lastRadio = radio; radio.delegate = self; radioName = radio.name ?? "Meshtastic"
         archiveKey = "roma.mesh.messages.\(radio.identifier.uuidString)"
         guard loadArchive(archiveKey!) else { radio.delegate = nil; peripheral = nil; state = "Desconectado"; return }
         nodes = []; channels = [:]; myNode = 0; hopLimit = 3; radioSettings = ""; error = nil; state = "Conectando"
+        owner = nil; lora = nil; editableChannels = [:]; managed = false; configRevision += 1
+        if review?.key != archiveKey { review = nil; adminStatus = nil }
         central.connect(radio); deadline("A conexão/configuração do rádio expirou.", seconds: 45)
     }
     func disconnect() {
         scanTask?.cancel(); scanTask = nil
         timer?.cancel(); timer = nil; ready = false; scanning = false; configSent = false; reading = false; writing = false
-        failPending(); writes = []; input = nil; output = nil; central.stopScan()
+        stopAdmin(); owner = nil; lora = nil; editableChannels = [:]; configRevision += 1
+        pauseBatch(); failPending(); writes = []; input = nil; output = nil; central.stopScan()
         if let p = peripheral { p.delegate = nil; central.cancelPeripheralConnection(p) }
         peripheral = nil; state = "Desconectado"
     }
     func markRead(_ thread: String) {
         for i in messages.indices where messages[i].thread == thread { messages[i].unread = false }; save()
     }
-    func send(_ text: String, thread: String, channel: UInt32) {
-        guard writes.count < 8 else { error = "Aguarde o envio das mensagens pendentes."; return }
-        guard channels[channel] != nil else { error = "Escolha um canal configurado no rádio."; return }
-        guard ready else { error = "Conecte um rádio e aguarde a configuração."; return }
-        let to: UInt32
-        if thread.hasPrefix("c:") { to = UInt32.max } else if let n = UInt32(thread.dropFirst(2)), n != 0, n != myNode { to = n }
-        else { error = "Destino inválido."; return }
-        var id = UInt32.random(in: 1...UInt32.max)
-        while messages.contains(where: { $0.outgoing && $0.from == myNode && $0.packetID == id }) { id = UInt32.random(in: 1...UInt32.max) }
-        do {
-            let bytes = try RadioCodec.text(text, to: to, channel: channel, id: id, hopLimit: hopLimit)
-            guard let p = peripheral, bytes.count <= p.maximumWriteValueLength(for: .withResponse) else {
-                error = "O limite Bluetooth deste rádio é insuficiente para a mensagem."; return
-            }
-            error = nil
+    func setMultiple(_ enabled: Bool) {
+        guard !Self.panicBlocked else { return }
+        multiple = enabled
+        UserDefaults.standard.set(enabled, forKey: "roma.mesh.multiple")
+    }
+
+    private func destination(_ thread: String) -> UInt32? {
+        if thread.hasPrefix("c:") { return UInt32.max }
+        guard let node = UInt32(thread.dropFirst(2)), node != 0, node != myNode else { return nil }
+        return node
+    }
+
+    func textLimit(thread: String, channel: UInt32) -> Int {
+        guard ready, let peripheral, let to = destination(thread) else { return RadioCodec.textLimit }
+        let maxWrite = peripheral.maximumWriteValueLength(for: .withResponse)
+        var low = 0, high = RadioCodec.textLimit
+        while low < high {
+            let size = (low + high + 1) / 2
+            let sample = try? RadioCodec.text(String(repeating: "x", count: size), to: to, channel: channel, id: .max, hopLimit: hopLimit)
+            if let sample, sample.count <= maxWrite { low = size } else { high = size - 1 }
+        }
+        return low
+    }
+
+    private func protection(channel: UInt32) -> String? {
+        guard let config = editableChannels[Int32(channel)], let lora,
+              let settings = try? config.serializedData(), let network = try? lora.serializedData() else { return nil }
+        var digest = SHA256()
+        digest.update(data: settings)
+        digest.update(data: network)
+        return Foundation.Data(digest.finalize()).base64EncodedString()
+    }
+
+    var canResumeBatch: Bool { ready && !adminBusy && activeBatch == nil && awaitingQueue == nil && !writing }
+
+    func pendingBatch(thread: String) -> RadioMessage? {
+        messages.first { $0.thread == thread && $0.status == "Aguardando envio" && $0.batch != nil }
+    }
+
+    func send(_ text: String, thread: String, channel: UInt32) -> Bool {
+        guard !adminBusy, activeBatch == nil, awaitingQueue == nil, writes.count < 8 else { error = "Aguarde o envio das mensagens pendentes."; return false }
+        guard ready, channels[channel] != nil, let to = destination(thread) else {
+            error = "Conecte um rádio e escolha um destino e um canal."; return false
+        }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let parts = MessageParts.split(text, limit: textLimit(thread: thread, channel: channel), multiple: multiple) else {
+            error = "O texto excede o limite de envio."; return false
+        }
+        error = nil
+        let batch = parts.count > 1 ? UUID().uuidString : nil
+        let protection = batch == nil ? nil : protection(channel: channel)
+        if batch != nil && protection == nil { error = "Aguarde a leitura da configuração do canal."; return false }
+        for part in parts {
+            var id = UInt32.random(in: 1...UInt32.max)
+            while messages.contains(where: { $0.outgoing && $0.from == myNode && $0.packetID == id }) { id = UInt32.random(in: 1...UInt32.max) }
             messages.append(RadioMessage(id: UUID().uuidString, packetID: id, from: myNode, to: to,
-                channel: channel, text: text, date: Date(), outgoing: true, status: "Enviando ao rádio", unread: false))
-            guard save() else {
-                if let index = messages.firstIndex(where: { $0.packetID == id && $0.outgoing }) { messages[index].status = "Não salvo — não enviado" }
-                return
+                channel: channel, text: part, date: Date(), outgoing: true, status: "Aguardando envio", unread: false, batch: batch, protection: protection))
+        }
+        if let batch {
+            guard save() else { return false }
+            activeBatch = batch
+            pump()
+            return true
+        }
+        return enqueue(messages.count - 1)
+    }
+
+    func resume(_ message: RadioMessage) {
+        guard canResumeBatch, message.from == myNode, channels[message.channel] != nil,
+              message.status == "Aguardando envio", let batch = message.batch else { return }
+        guard let expected = message.protection, expected == protection(channel: message.channel) else {
+            error = "O canal ou o perfil LoRa mudou. Confira as configurações ou descarte as partes pendentes."; return
+        }
+        error = nil
+        activeBatch = batch
+        pump()
+    }
+
+    func stopSequence() { activeBatch = nil }
+
+    func discardBatch(_ message: RadioMessage) {
+        guard activeBatch == nil, let batch = message.batch else { return }
+        for index in messages.indices where messages[index].batch == batch && messages[index].status == "Aguardando envio" {
+            messages[index].status = "Cancelada antes do envio"
+        }
+        save()
+    }
+
+    private func pauseBatch() {
+        activeBatch = nil; awaitingQueue = nil; queueDeadline?.cancel(); queueDeadline = nil
+    }
+
+    private func enqueue(_ index: Int) -> Bool {
+        let message = messages[index]
+        guard let data = try? RadioCodec.text(message.text, to: message.to, channel: message.channel, id: message.packetID, hopLimit: hopLimit),
+              let peripheral, data.count <= peripheral.maximumWriteValueLength(for: .withResponse) else {
+            error = "O limite Bluetooth deste rádio é insuficiente para a mensagem."
+            if message.batch == nil { messages.remove(at: index) }
+            pauseBatch()
+            return false
+        }
+        messages[index].status = "Enviando ao rádio"
+        guard save() else { return false }
+        writes.append((data, message.packetID))
+        pump()
+        return true
+    }
+
+    private func waitForQueue(_ id: UInt32) {
+        awaitingQueue = id
+        queueDeadline?.cancel()
+        queueDeadline = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            guard let self, !Task.isCancelled, self.awaitingQueue == id else { return }
+            self.pauseBatch()
+            if let index = self.messages.firstIndex(where: { $0.packetID == id && $0.status == "Enviado ao rádio — sem confirmação de leitura" }) {
+                self.messages[index].status = "Enviado ao rádio — resultado da fila desconhecido"; self.save()
             }
-            writes.append((bytes, id)); pump()
-        } catch { self.error = "Use texto de até 200 bytes UTF‑8 e um canal configurado." }
+            self.error = "Sem resposta da fila do rádio. Confira o histórico antes de retomar."
+        }
     }
     private func deadline(_ message: String, seconds: Int) {
         timer?.cancel()
@@ -148,7 +346,16 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         for i in messages.indices where messages[i].status == "Enviando ao rádio" { messages[i].status = "Resultado desconhecido — reenvie manualmente se necessário" }; save()
     }
     private func pump() {
-        guard !reading, !writing, !writes.isEmpty, let p = peripheral, let output else { return }
+        guard !reading, !writing, let p = peripheral, let output else { return }
+        if writes.isEmpty, ready, adminBusy, adminFlight == nil, !adminFrames.isEmpty {
+            let next = adminFrames.removeFirst(); adminFlight = next.1; writes.append(next)
+        }
+        if writes.isEmpty, ready, let batch = activeBatch, awaitingQueue == nil {
+            if let index = messages.firstIndex(where: { $0.batch == batch && $0.status == "Aguardando envio" }) { _ = enqueue(index) }
+            else { pauseBatch() }
+            return
+        }
+        guard !writes.isEmpty else { return }
         writing = true; p.writeValue(writes[0].0, for: output, type: .withResponse)
         if ready { deadline("Sem resposta Bluetooth do rádio.", seconds: 15) }
     }
@@ -198,8 +405,10 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         let item = writes.removeFirst(); writing = false
         guard error == nil else { self.error = "O rádio recusou a escrita Bluetooth."; disconnect(); return }
         if item.1 == nil { configSent = true }
+        if let id = item.1, id == adminFlight { adminWritten(id) }
         if let id = item.1, let index = messages.firstIndex(where: { $0.packetID == id && $0.outgoing }) {
             messages[index].status = "Enviado ao rádio — sem confirmação de leitura"; save()
+            if messages[index].batch != nil { waitForQueue(id) }
         }
         if ready { timer?.cancel() }
         drain()
@@ -219,25 +428,42 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         switch frame.payloadVariant {
         case .myInfo(let info): myNode = info.myNodeNum; nodes.removeAll { $0.id == myNode }
         case .nodeInfo(let info):
+            if info.num == myNode && info.hasUser { owner = info.user }
             recordNode(info.num, name: info.user.longName.isEmpty ? info.user.shortName : info.user.longName)
         case .channel(let channel):
-            if channel.index >= 0, channel.index < 8, channel.role != .disabled {
+            if (0..<8).contains(channel.index) {
+                editableChannels[channel.index] = channel
+                if channel.role == .disabled { channels.removeValue(forKey: UInt32(channel.index)); return }
                 channels[UInt32(channel.index)] = channel.settings.name.isEmpty ? "Canal \(channel.index)" : String(channel.settings.name.prefix(40))
             }
         case .configCompleteID(let id):
-            if id == configID, myNode != 0 { ready = true; state = "Conectado a \(radioName)"; timer?.cancel() }
+            if !ready, id == configID, myNode != 0 {
+                ready = true; state = "Conectado a \(radioName)"; timer?.cancel(); configRevision += 1
+                adminBusy = false
+                if let review, review.key == archiveKey && review.node == myNode {
+                    adminStatus = review.edit.verification(owner: owner, lora: lora, channels: editableChannels)
+                    self.review = nil
+                } else if review != nil { adminStatus = "O identificador do rádio mudou. Confira os valores."; review = nil }
+            }
         case .config(let config):
+            if case .security(let settings)? = config.payloadVariant { managed = settings.isManaged }
             if case .lora(let lora)? = config.payloadVariant {
+                self.lora = lora
                 hopLimit = min(7, lora.hopLimit)
                 radioSettings = "Região: \(lora.region) · Saltos: \(hopLimit)"
             }
         case .queueStatus(let queue):
-            if queue.res != 0, let index = messages.firstIndex(where: { $0.outgoing && $0.from == myNode && $0.packetID == queue.meshPacketID }) {
+            adminResult(queue.meshPacketID, accepted: queue.res == 0 || queue.res == 35)
+            if awaitingQueue == queue.meshPacketID {
+                awaitingQueue = nil; queueDeadline?.cancel(); queueDeadline = nil
+                if queue.res != 0 && queue.res != 35 { pauseBatch(); error = "A fila do rádio recusou uma parte." }
+            }
+            if queue.res != 0 && queue.res != 35, let index = messages.firstIndex(where: { $0.outgoing && $0.from == myNode && $0.packetID == queue.meshPacketID }) {
                 messages[index].status = "Rádio recusou a mensagem (fila ocupada)"; save()
             }
         case .packet(let packet): receive(packet)
         case .rebooted(let rebooted): if rebooted { error = "O rádio reiniciou. Conecte novamente."; disconnect() }
-        default: break // Do not retain position, keys, telemetry or radio configuration.
+        default: break
         }
     }
     private func recordNode(_ id: UInt32, name: String) {
@@ -251,6 +477,11 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         if data.portnum == .nodeinfoApp, data.payload.count <= 233,
            let user = try? MeshtasticProtobufs.User(serializedBytes: data.payload) {
             recordNode(packet.from, name: user.longName.isEmpty ? user.shortName : user.longName); return
+        }
+        if data.portnum == .routingApp, packet.from == myNode || packet.from == 0, data.requestID == adminFlight,
+           let routing = try? Routing(serializedBytes: data.payload), case .errorReason(let reason)? = routing.variant {
+            adminResult(data.requestID, accepted: reason == .none)
+            return
         }
         if data.portnum == .routingApp, data.requestID != 0,
            let index = messages.firstIndex(where: { $0.outgoing && $0.from == myNode && $0.packetID == data.requestID && (packet.from == myNode || packet.from == $0.to) }),

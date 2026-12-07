@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import AVFoundation
 import Combine
+import CryptoKit
 import Foundation
 import CoreGraphics
 import ImageIO
@@ -24,13 +25,20 @@ final class AudioSession: ObservableObject {
     @Published var sstv = false
     @Published var encrypted = true
     @Published var sharedKey = AudioEnvelope.newKey()
-    @Published var draft = ""
+    @Published private var drafts: [Bool: String] = [:]
+    var draft: String {
+        get { drafts[encrypted] ?? "" }
+        set { drafts[encrypted] = newValue }
+    }
+    @Published private(set) var preparingSequence = false
+    @Published var multiple = false
+    @Published private(set) var sequences: [String: AudioSequence] = [:]
     @Published var vox = false
     @Published private(set) var busy = false
     @Published private(set) var status = "Pronto"
     @Published var error: String?
     @Published private(set) var progress: Float = 0
-    @Published var photo = AudioSession.testImage()
+    @Published var photo: [UInt32]?
     @Published private(set) var receivedImage: [UInt32]?
     @Published private(set) var receivedComplete = false
     @Published private(set) var messages: [AudioEntry] = []
@@ -47,6 +55,8 @@ final class AudioSession: ObservableObject {
     private var healthy = true
     private var pendingEntry: AudioEntry?
     private var pendingImage: [UInt32]?
+    private var activeSequence: String?
+    private static let transmitted = "Transmitida — entrega não confirmada"
     private var idleDeadline: AudioIdleDeadline?
     #if os(iOS)
     private var previousIdleSetting: Bool?
@@ -112,12 +122,16 @@ final class AudioSession: ObservableObject {
         files.async { [weak self] in
             do {
                 let settings = try store.settings(epoch: epoch)
+                let sequences = try ["secure", "open"].reduce(into: [String: AudioSequence]()) { result, kind in
+                    result[kind] = try store.sequence(kind, epoch: epoch)
+                }
                 let secure = try store.page(kind: "secure", before: nil, epoch: epoch)
                 let open = try store.page(kind: "open", before: nil, epoch: epoch)
                 let gallery = try store.page(kind: "photo", before: nil, epoch: epoch)
                 DispatchQueue.main.async { [weak self] in
                     guard let self, store.epoch == epoch else { return }
-                    self.sharedKey = settings.sharedKey; self.vox = settings.vox
+                    self.sharedKey = settings.sharedKey; self.vox = settings.vox; self.multiple = settings.multiple ?? false
+                    self.sequences = sequences
                     self.messages = (secure + open).sorted { $0.id < $1.id }; self.gallery = gallery
                     self.more = Set(zip(["secure", "open", "photo"], [secure.count, open.count, gallery.count]).filter { $0.1 == 50 }.map { $0.0 })
                     self.ready = true; self.markRead(self.visibleKind)
@@ -190,7 +204,7 @@ final class AudioSession: ObservableObject {
         do {
             let value = try AudioPairing.key(key ?? sharedKey)
             sharedKey = value
-            let settings = AudioSettings(sharedKey: value, vox: vox)
+            let settings = AudioSettings(sharedKey: value, vox: vox, multiple: multiple)
             stored { try $0.saveSettings(settings, epoch: $1) }
         } catch { self.error = error.localizedDescription }
     }
@@ -205,19 +219,94 @@ final class AudioSession: ObservableObject {
         try session.setActive(true)
         #endif
     }
+    func discardSequence(_ kind: String) {
+        guard ready, !busy, !preparingSequence, let expected = sequences[kind] else { return }
+        sequences[kind] = nil
+        stored { try $0.discardSequence(expected, kind: kind, epoch: $1) }
+    }
+
+    private var kind: String { encrypted ? "secure" : "open" }
+    private var keyID: String? {
+        encrypted ? Data(SHA256.hash(data: Data(sharedKey.utf8))).base64EncodedString() : nil
+    }
+
+    func resumeSequence(encrypted: Bool) {
+        guard ready, !busy, !preparingSequence, !sstv else { return }
+        self.encrypted = encrypted
+        guard let sequence = sequences[kind], sequence.keyID == keyID else {
+            error = "A chave mudou. Descarte as partes pendentes ou recoloque a chave original."
+            return
+        }
+        startPart(sequence: sequence)
+    }
+
     func send() {
+        guard ready, healthy, !busy, !preparingSequence else { return }
+        if sstv {
+            guard photo != nil else { return }
+            startPart()
+            return
+        }
+        guard !draft.isEmpty, sequences[kind] == nil,
+              let parts = MessageParts.split(draft, limit: encrypted ? 95 : 170, multiple: multiple) else { return }
+        if parts.count == 1 { startPart(text: draft) }
+        else { startPart(sequence: AudioSequence(parts: parts, keyID: keyID)) }
+    }
+
+    private func startPart(text: String? = nil, sequence: AudioSequence? = nil) {
         guard ready, healthy, !busy else { return }
         let wire: Data?
-        do { wire = sstv ? nil : try AudioEnvelope.encode(draft, encrypted: encrypted, sharedKey: sharedKey) }
-        catch { self.error = error.localizedDescription; return }
-        stop(); let token = generation
+        let outgoing = sequence.map { $0.parts[$0.next] } ?? text
+        do { wire = try outgoing.map { try AudioEnvelope.encode($0, encrypted: encrypted, sharedKey: sharedKey) } }
+        catch { stop(); self.error = error.localizedDescription; return }
+        let token = generation
         busy = true; awake(true); error = nil; status = "Preparando áudio"
+        if let sequence {
+            let kind = kind, store = archive, epoch = archiveEpoch
+            let entry = AudioEntry(outgoing: true, encrypted: encrypted, text: outgoing, state: "Transmitindo")
+            var reservation = sequence; reservation.next += 1; reservation.inFlight = entry
+            let reserved = reservation
+            activeSequence = kind; preparingSequence = true
+            files.async { [weak self] in
+                do {
+                    try store.reserveSequence(sequence, reservation: reserved, kind: kind, epoch: epoch)
+                    DispatchQueue.main.async {
+                        guard let self, store.epoch == epoch else { return }
+                        self.preparingSequence = false
+                        if self.generation != token {
+                            var interrupted = entry; interrupted.state = "Resultado desconhecido — envio interrompido"
+                            self.messages.append(interrupted)
+                            self.finishReservation(reserved, kind: kind, entry: interrupted)
+                            self.sequences[kind] = reserved.next < reserved.parts.count ? reserved : nil
+                            self.drafts[entry.encrypted] = ""
+                            return
+                        }
+                        self.sequences[kind] = reserved
+                        self.pendingEntry = entry; self.messages.append(entry)
+                        self.drafts[entry.encrypted] = ""
+                        self.encode(wire, image: nil, token: token)
+                    }
+                } catch is CancellationError {}
+                catch {
+                    DispatchQueue.main.async {
+                        guard let self, store.epoch == epoch else { return }
+                        self.preparingSequence = false; self.stop(outcome: "Falha no envio"); self.ready = false; self.healthy = false
+                        self.error = "Falha ao salvar a sequência. Reabra o app para conferir o histórico."
+                    }
+                }
+            }
+            return
+        }
         if sstv { pendingImage = photo }
         else {
-            let entry = AudioEntry(outgoing: true, encrypted: encrypted, text: draft, state: "Transmitindo")
+            let entry = AudioEntry(outgoing: true, encrypted: encrypted, text: outgoing, state: "Transmitindo")
             pendingEntry = entry; append(entry); draft = ""
         }
-        let image = sstv ? photo : nil, leading = vox ? Int32(1080) : 0
+        encode(wire, image: sstv ? photo : nil, token: token)
+    }
+
+    private func encode(_ wire: Data?, image: [UInt32]?, token: UUID) {
+        let leading = vox ? Int32(1080) : 0
         worker.async { [weak self] in
             var pcm = [Int16](repeating: 0, count: 42*16000)
             let n: Int32
@@ -248,9 +337,11 @@ final class AudioSession: ObservableObject {
         self.engine = engine; self.player = player
         try engine.start()
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            DispatchQueue.main.async { guard let self, self.generation == token else { return }; self.stop(outcome: "Transmitida — entrega não confirmada") }
+            DispatchQueue.main.async { guard let self, self.generation == token else { return }; self.finishPlayback() }
         }
-        player.play(); status = "Transmitindo áudio — não confirma entrega"
+        player.play()
+        if let kind = activeSequence, let sequence = sequences[kind] { status = "Transmitindo parte \(sequence.next)/\(sequence.parts.count)" }
+        else { status = "Transmitindo áudio — não confirma entrega" }
         let start = Date(), duration = Double(pcm.count)/16000
         meter = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -365,17 +456,41 @@ final class AudioSession: ObservableObject {
             status = "Ouvindo — \(sstv ? "SSTV Robot 36" : "Rattlegram")"
         } catch { stop(); self.error = error.localizedDescription }
     }
-    func stop(outcome: String = "Cancelada") {
+    private func finishReservation(_ sequence: AudioSequence, kind: String, entry: AudioEntry) {
+        stored { try $0.finishSequence(sequence, kind: kind, entry: entry, epoch: $1) }
+    }
+
+    private func finishPlayback() {
+        let kind = activeSequence
+        let sequence = kind.flatMap { sequences[$0] }
+        let continuing = sequence.map { $0.next < $0.parts.count } ?? false
+        stop(outcome: Self.transmitted, continuing: continuing)
+        if continuing, let sequence { startPart(sequence: sequence) }
+        else if let kind { sequences[kind] = nil }
+    }
+
+    func stop(outcome: String = "Cancelada") { stop(outcome: outcome, continuing: false) }
+
+    private func stop(outcome: String, continuing: Bool) {
+        let kind = activeSequence
+        let sequence = kind.flatMap { sequences[$0] }
+        activeSequence = nil
         if var entry = pendingEntry {
-            pendingEntry = nil; entry.state = outcome
+            pendingEntry = nil
+            entry.state = kind != nil && outcome != Self.transmitted ? "Resultado desconhecido — envio interrompido" : outcome
             if let index = messages.firstIndex(where: { $0.id == entry.id }) { messages[index] = entry }
-            let saved = entry; stored { try $0.save(saved, epoch: $1) }
+            if let kind, let sequence {
+                finishReservation(sequence, kind: kind, entry: entry)
+                if sequence.next == sequence.parts.count && outcome != Self.transmitted { sequences[kind] = nil }
+            } else {
+                let saved = entry; stored { try $0.save(saved, epoch: $1) }
+            }
         }
         if let image = pendingImage {
             pendingImage = nil
             if outcome == "Transmitida — entrega não confirmada" { append(AudioEntry(outgoing: true, encrypted: false, state: outcome), pixels: image) }
         }
-        idleDeadline = nil; awake(false)
+        idleDeadline = nil; if !continuing { awake(false) }
         generation = UUID(); meter?.invalidate(); meter = nil
         if let engine { if tapped { engine.inputNode.removeTap(onBus: 0) }; player?.stop(); engine.stop() }
         tapped = false
@@ -383,12 +498,12 @@ final class AudioSession: ObservableObject {
         // In-flight worker closures retain their receiver until decoding finishes.
         receiver = nil
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if !continuing { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
         #endif
         busy = false; status = "Pronto"; progress = 0
     }
     private func resetMemory() {
-        sharedKey = ""; draft = ""; messages = []; gallery = []; receivedImage = nil; receivedComplete = false; photo = Self.testImage(); seen = []; loadingPages = []; vox = false
+        sharedKey = ""; drafts = [:]; preparingSequence = false; messages = []; gallery = []; receivedImage = nil; receivedComplete = false; photo = nil; seen = []; loadingPages = []; vox = false; multiple = false; sequences = [:]
     }
     func clear() {
         stop(); ready = false

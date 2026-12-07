@@ -111,6 +111,11 @@ def configure_android(tree: Path) -> None:
     replace_exact(tree / "app/build.gradle.kts", 'versionName = "2.0.3"', 'versionName = "0.1.0-dev"')
     replace_exact(tree / "app/build.gradle.kts", "versionCode = 40", "versionCode = 41")
     main = tree / "app/src/main"
+    about = main / "java/com/bitchat/android/ui/AboutSheet.kt"
+    replace_exact(about, '    modifier: Modifier = Modifier\n) {\n    val context = LocalContext.current',
+                  '    modifier: Modifier = Modifier,\n    initialTab: AboutTab = AboutTab.Info\n) {\n    val context = LocalContext.current')
+    replace_exact(about, 'var selectedTab by remember { mutableStateOf(AboutTab.Info) }',
+                  'var selectedTab by remember(isPresented, initialTab) { mutableStateOf(initialTab) }')
     replace_exact(main / "java/com/bitchat/android/MainActivity.kt",
                   "ChatScreen(viewModel = chatViewModel)",
                   "org.roma.messenger.RomaRoot(viewModel = chatViewModel) { ChatScreen(viewModel = chatViewModel) }")

@@ -6,8 +6,56 @@ import org.junit.Test
 import org.meshtastic.proto.FromRadio
 import org.meshtastic.proto.PortNum
 import org.meshtastic.proto.ToRadio
+import org.meshtastic.proto.Channel
+import org.meshtastic.proto.ChannelSettings
+import org.meshtastic.proto.Config
+import org.roma.messenger.MessageParts
+import okio.ByteString.Companion.toByteString
 
 class RadioCodecTest {
+    @Test fun limitsAndPartNumberingPreserveGraphemes() {
+        for (limit in listOf(95, 170, 200, 43)) {
+            val full = "a".repeat(limit)
+            assertEquals(listOf(full), MessageParts.split(full, limit, true))
+            assertNull(MessageParts.split(full + "á", limit, false))
+            assertFalse(MessageParts.fitsEdit(full + "á", full, limit, false))
+            assertTrue(MessageParts.fitsEdit(full + "b", full + "á", limit, false))
+            for (total in 2..5) {
+                val text = "a".repeat(limit - 5) + "👩🏽‍💻" + "b".repeat((total - 1) * (limit - 4) - 19)
+                val packets = requireNotNull(MessageParts.split(text, limit, true))
+                assertEquals(total, packets.size)
+                assertTrue(packets.all { MessageParts.bytes(it) <= limit })
+                assertTrue(packets.withIndex().all { (i, part) -> part.startsWith("${i + 1}/$total ") })
+                assertEquals(text, packets.joinToString("") { it.drop(4) })
+                assertTrue(packets[1].drop(4).startsWith("👩🏽‍💻"))
+            }
+            assertNull(MessageParts.split("a".repeat((limit - 4) * 5 + 1), limit, true))
+        }
+    }
+
+    @Test fun officialChannelLinkPlansAddAndReplaceWithoutChangingLocalPower() {
+        val channel = Channel.build {
+            index = 0; role = Channel.Role.PRIMARY
+            settings = ChannelSettings.build { name = "Fixture"; psk = ByteArray(16) { 42 }.toByteString() }
+        }
+        val lora = Config.LoRaConfig.build { use_preset = true; hop_limit = 4; tx_power = 12 }
+        val input = RadioChannelLink.decode(RadioChannelLink.encode(listOf(channel), lora))
+        assertEquals(channel.settings?.psk, input.settings.first().psk)
+        assertEquals(0, input.lora_config?.tx_power)
+        val adding = RadioChannelLink.edit(input, false, emptyMap(), lora)
+        assertEquals(1, adding.channels.single().index)
+        assertEquals(Channel.Role.SECONDARY, adding.channels.single().role)
+        assertThrows(IllegalArgumentException::class.java) { RadioChannelLink.edit(input, false, mapOf(0 to channel), lora) }
+        val local = lora.newBuilder().apply { hop_limit = 2; tx_power = 8 }.build()
+        val replacement = RadioChannelLink.edit(input, true, mapOf(1 to adding.channels.single()), local)
+        assertEquals(listOf(Channel.Role.PRIMARY, Channel.Role.DISABLED), replacement.channels.map { it.role })
+        assertEquals(8, replacement.lora?.tx_power)
+        assertEquals(4, replacement.lora?.hop_limit)
+        assertEquals(true, replacement.commands().first().begin_edit_settings)
+        assertEquals(true, replacement.commands().last().commit_edit_settings)
+        assertThrows(IllegalArgumentException::class.java) { RadioChannelLink.decode("https://example.test/e/#abc") }
+    }
+
     @Test fun configUsesOfficialHandshakeField() {
         assertArrayEquals(byteArrayOf(0x18, 0x01), RadioCodec.config(1))
     }

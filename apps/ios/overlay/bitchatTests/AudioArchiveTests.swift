@@ -21,6 +21,8 @@ final class AudioArchiveTests: XCTestCase {
         defer { UIApplication.shared.isIdleTimerDisabled = previous }
         UIApplication.shared.isIdleTimerDisabled = false
         audio.sstv = true; audio.send()
+        XCTAssertNil(audio.photo); XCTAssertFalse(audio.busy)
+        audio.photo = AudioSession.testImage(); audio.send()
         XCTAssertTrue(audio.busy); XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled)
         audio.stop()
         XCTAssertFalse(audio.busy); XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
@@ -32,6 +34,32 @@ final class AudioArchiveTests: XCTestCase {
         XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled)
     }
     #endif
+    func testSequenceRecoversUncertainPartAndRetainsOriginalNumbering() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = AudioArchive(root: root, keychain: MockKeychain())
+        let epoch = archive.epoch
+        _ = try archive.settings(epoch: epoch)
+        let started = AudioEntry(outgoing: true, encrypted: false, text: "1/2 sintético", state: "Transmitindo")
+        let pending = AudioSequence(parts: ["1/2 sintético", "2/2 restante"], next: 1, inFlight: started, keyID: nil)
+        try archive.saveSequence(pending, kind: "open", epoch: epoch)
+        let restored = try XCTUnwrap(archive.sequence("open", epoch: epoch))
+        XCTAssertEqual(restored.parts[restored.next], "2/2 restante")
+        XCTAssertNil(restored.inFlight)
+        let page = try archive.page(kind: "open", before: nil, epoch: epoch)
+        XCTAssertEqual(page.first?.state, "Resultado desconhecido — envio interrompido")
+        XCTAssertEqual(page.first?.id, started.id)
+        var reservation = restored; reservation.next = 2
+        let second = AudioEntry(outgoing: true, encrypted: false, text: "2/2 restante", state: "Transmitindo")
+        reservation.inFlight = second
+        try archive.reserveSequence(restored, reservation: reservation, kind: "open", epoch: epoch)
+        XCTAssertThrowsError(try archive.reserveSequence(restored, reservation: reservation, kind: "open", epoch: epoch))
+        var completed = second; completed.state = "Transmitida"
+        try archive.finishSequence(reservation, kind: "open", entry: completed, epoch: epoch)
+        XCTAssertNil(try archive.sequence("open", epoch: epoch))
+        XCTAssertEqual(try archive.page(kind: "open", before: nil, epoch: epoch).count, 2)
+    }
+
     func testIdleDeadlineUsesRecognizedDataAndExactBoundary() {
         var idle = AudioIdleDeadline(now: 100)
         XCTAssertFalse(idle.expired(now: 159.99))

@@ -10,6 +10,7 @@ import org.meshtastic.proto.ToRadio
 data class RadioMessage(
     val id: String, val packetID: Int, val from: Int, val to: Int, val channel: Int,
     val text: String, val time: Long, val outgoing: Boolean, val status: String, val unread: Boolean,
+    val batch: String? = null, val protection: String? = null,
 ) {
     val thread: String get() = if (to == -1) "c:$channel" else "n:${if (outgoing) to else from}"
 }

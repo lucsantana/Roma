@@ -17,6 +17,15 @@ struct AudioEntry: Codable, Identifiable, Equatable, Sendable {
 struct AudioSettings: Codable, Sendable {
     var sharedKey = AudioEnvelope.newKey()
     var vox = false
+    var multiple: Bool?
+}
+struct AudioSequence: Codable, Sendable {
+    var id = UUID()
+    var parts: [String]
+    var next = 0
+    var inFlight: AudioEntry?
+    var process: UUID?
+    let keyID: String?
 }
 struct AudioIdleDeadline {
     private(set) var deadline: TimeInterval
@@ -41,6 +50,7 @@ enum AudioPairing {
 // One encrypted record per item: paging never decrypts the entire gallery/history.
 final class AudioArchive: @unchecked Sendable {
     static let shared = AudioArchive()
+    private static let process = UUID()
     private let lock = NSRecursiveLock()
     private var revision = 0
     private var blocked = false
@@ -120,6 +130,68 @@ final class AudioArchive: @unchecked Sendable {
     func saveSettings(_ settings: AudioSettings, epoch: Int) throws {
         try checked(epoch) { try write(JSONEncoder().encode(settings), name: "settings") }
     }
+    func sequence(_ kind: String, epoch: Int) throws -> AudioSequence? {
+        try checked(epoch) {
+            guard var value = try readSequence(kind) else { return nil }
+            guard (2...5).contains(value.parts.count), (0...value.parts.count).contains(value.next) else {
+                throw AudioEnvelope.Failure("Sequência de áudio inválida.")
+            }
+            if var interrupted = value.inFlight {
+                if value.process == Self.process { return nil }
+                let existing = FileManager.default.fileExists(atPath: try url(interrupted.filename).path)
+                if !existing {
+                    interrupted.state = "Resultado desconhecido — envio interrompido"
+                    try save(interrupted, epoch: epoch)
+                }
+                value.inFlight = nil; value.process = nil
+                try saveSequence(value.next < value.parts.count ? value : nil, kind: kind, epoch: epoch)
+            }
+            return value.next < value.parts.count ? value : nil
+        }
+    }
+
+    func reserveSequence(_ expected: AudioSequence, reservation: AudioSequence, kind: String, epoch: Int) throws {
+        try checked(epoch) {
+            let current = try readSequence(kind)
+            guard (current == nil && expected.next == 0) ||
+                  (current?.id == expected.id && current?.next == expected.next && current?.inFlight == nil) else {
+                throw AudioEnvelope.Failure("A sequência mudou em outra janela. Reabra a conversa.")
+            }
+            var value = reservation; value.process = Self.process
+            try saveSequence(value, kind: kind, epoch: epoch)
+        }
+    }
+
+    func finishSequence(_ reservation: AudioSequence, kind: String, entry: AudioEntry, epoch: Int) throws {
+        try checked(epoch) {
+            try save(entry, epoch: epoch)
+            guard let current = try readSequence(kind), current.id == reservation.id, current.next == reservation.next else { return }
+            var value = current; value.inFlight = nil; value.process = nil
+            try saveSequence(value.next < value.parts.count ? value : nil, kind: kind, epoch: epoch)
+        }
+    }
+
+    func discardSequence(_ expected: AudioSequence, kind: String, epoch: Int) throws {
+        try checked(epoch) {
+            guard let current = try readSequence(kind), current.id == expected.id, current.next == expected.next, current.inFlight == nil else { return }
+            try saveSequence(nil, kind: kind, epoch: epoch)
+        }
+    }
+
+    private func readSequence(_ kind: String) throws -> AudioSequence? {
+        let name = "pending-" + kind
+        guard FileManager.default.fileExists(atPath: try url(name).path) else { return nil }
+        return try JSONDecoder().decode(AudioSequence.self, from: read(name))
+    }
+
+    func saveSequence(_ value: AudioSequence?, kind: String, epoch: Int) throws {
+        try checked(epoch) {
+            let name = "pending-" + kind
+            if let value { try write(JSONEncoder().encode(value), name: name) }
+            else if FileManager.default.fileExists(atPath: try url(name).path) { try FileManager.default.removeItem(at: url(name)) }
+        }
+    }
+
     func save(_ entry: AudioEntry, pixels: [UInt32]? = nil, epoch: Int) throws {
         try checked(epoch) {
             if let pixels {

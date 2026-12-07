@@ -4,7 +4,8 @@ import PhotosUI
 import Photos
 
 struct AudioPane: View {
-    @StateObject private var audio = AudioSession()
+    @ObservedObject var audio: AudioSession
+    var settingsOnly = false
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var tab = 0
     @State private var showQR = false
@@ -19,18 +20,19 @@ struct AudioPane: View {
 
     var body: some View {
         VStack(spacing: 12) {
+            if !settingsOnly {
             Picker("Área de áudio", selection: $audio.sstv) {
                 Text("Rattlegram").tag(false); Text("SSTV").tag(true)
             }.pickerStyle(.segmented).disabled(audio.busy).padding(.horizontal)
             Picker("Abas", selection: $tab) {
                 Text(audio.sstv ? "Transmitir / Receber" : "Criptografadas\(unread(true))").tag(0)
                 Text(audio.sstv ? "Galeria" : "Abertas\(unread(false))").tag(1)
-                Text("Configurações").tag(2)
-            }.pickerStyle(.segmented).padding(.horizontal)
+            }.pickerStyle(.segmented).padding(.horizontal).disabled(audio.busy || audio.preparingSequence)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if !audio.ready { Text("Arquivo indisponível ou carregando…").font(.footnote) }
-                    if tab == 2 { settings }
+                    if settingsOnly { settings }
                     else if audio.sstv {
                         if tab == 1 { gallery }
                         else { sstv }
@@ -38,10 +40,17 @@ struct AudioPane: View {
                 }.padding(.horizontal, 20).padding(.bottom)
             }
             VStack(alignment: .leading, spacing: 6) {
-                if tab != 2 && !(audio.sstv && tab == 1) {
+                if !settingsOnly && !audio.sstv && !audio.busy {
+                    LimitedMessageField(text: $audio.draft, limit: limit, multiple: audio.multiple, enabled: !audio.preparingSequence)
+                        .id(tab).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                    Text(MessageParts.counter(audio.draft, limit: limit, multiple: audio.multiple)).font(.caption).foregroundStyle(.secondary)
+                }
+                if !settingsOnly && !audio.busy && !(audio.sstv && tab == 1) {
                     HStack {
-                        Button("Transmitir") { audio.encrypted = tab == 0; audio.send() }
-                            .buttonStyle(.borderedProminent).disabled(!audio.ready || audio.busy || (!audio.sstv && audio.draft.isEmpty))
+                        if !audio.sstv || audio.photo != nil {
+                            Button("Transmitir") { audio.encrypted = tab == 0; audio.send() }
+                                .buttonStyle(.borderedProminent).disabled(!canSend)
+                        }
                         Button("Receber") { audio.requestListen() }.buttonStyle(.bordered).disabled(!audio.ready || audio.busy)
                     }
                 }
@@ -49,7 +58,7 @@ struct AudioPane: View {
                     Button("Parar") { audio.stop() }.buttonStyle(.bordered)
                     ProgressView(value: audio.progress)
                 }
-                Text(audio.status).font(.caption.bold()).accessibilityAddTraits(.updatesFrequently)
+                if audio.busy || audio.status != "Pronto" { Text(audio.status).font(.caption.bold()).accessibilityAddTraits(.updatesFrequently) }
                 if let error = audio.error { Text(error).font(.footnote).foregroundStyle(.red) }
                 if let notice { Text(notice).font(.footnote) }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.bottom, 8)
@@ -59,13 +68,15 @@ struct AudioPane: View {
             let epoch = audio.contentEpoch
             Task {
                 do {
-                    if let data = try await item.loadTransferable(type: Data.self), audio.contentEpoch == epoch, audio.ready, !audio.busy { try audio.loadPhoto(data) }
+                    if let data = try await item.loadTransferable(type: Data.self), selectedPhoto == item,
+                       audio.contentEpoch == epoch, audio.ready, !audio.busy { try audio.loadPhoto(data); selectedPhoto = nil }
                 } catch { audio.error = error.localizedDescription }
             }
         }
         .onChange(of: audio.ready) { ready in
             if !ready { selectedImage = nil; showQR = false; scanner = false; proposedKey = nil; revealKey = false; keyInput = "" }
         }
+        .onAppear { selectionChanged() }
         .onChange(of: tab) { _ in selectionChanged() }
         .onChange(of: audio.sstv) { _ in tab = 0; selectionChanged() }
         .onChange(of: phase) {
@@ -85,7 +96,7 @@ struct AudioPane: View {
             }.padding()
         }
         .sheet(item: $selectedImage) { entry in
-            AudioGalleryDetail(audio: audio, entry: entry)
+            AudioGalleryDetail(audio: audio, entry: entry) { tab = 0 }
         }
         .alert("Substituir a chave compartilhada?", isPresented: Binding(get: { proposedKey != nil && !scanner }, set: { if !$0 { proposedKey = nil } })) {
             Button("Cancelar", role: .cancel) { proposedKey = nil }
@@ -101,7 +112,14 @@ struct AudioPane: View {
     }
     private func selectionChanged() {
         showQR = false; scanner = false; revealKey = false; keyInput = ""
-        audio.markRead(!audio.sstv && tab < 2 ? (tab == 0 ? "secure" : "open") : nil)
+        if !settingsOnly && !audio.sstv { audio.encrypted = tab == 0 }
+        audio.markRead(!settingsOnly && !audio.sstv ? kind : nil)
+    }
+    private var kind: String { tab == 0 ? "secure" : "open" }
+    private var limit: Int { tab == 0 ? 95 : 170 }
+    private var canSend: Bool {
+        audio.ready && !audio.busy && !audio.preparingSequence && (audio.sstv ? audio.photo != nil :
+            !audio.draft.isEmpty && audio.sequences[kind] == nil && MessageParts.split(audio.draft, limit: limit, multiple: audio.multiple) != nil)
     }
     private var conversation: some View {
         let kind = tab == 0 ? "secure" : "open"
@@ -122,18 +140,26 @@ struct AudioPane: View {
                     }
                 }
             }
-            TextField("Mensagem", text: $audio.draft, axis: .vertical).lineLimit(2...5).textFieldStyle(.roundedBorder)
-            Text("\(audio.draft.utf8.count)/\(tab == 0 ? 95 : 170) bytes").font(.caption).foregroundStyle(.secondary)
+            if let sequence = audio.sequences[kind], !audio.busy {
+                HStack {
+                    Button("Retomar envio (\(sequence.parts.count - sequence.next))") { audio.resumeSequence(encrypted: tab == 0) }
+                    Menu { Button("Descartar partes pendentes", role: .destructive) { audio.discardSequence(kind) } }
+                    label: { Image(systemName: "ellipsis.circle").accessibilityLabel("Opções da sequência") }
+                }.disabled(audio.preparingSequence)
+            }
         }
     }
     private var sstv: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Robot 36 · 320 × 240 · SEM CRIPTOGRAFIA").font(.caption.bold()).foregroundStyle(.red)
-            picture(audio.photo, label: "Imagem a transmitir")
+            if let photo = audio.photo { picture(photo, label: "Imagem a transmitir") }
             HStack {
                 PhotosPicker("Escolher foto", selection: $selectedPhoto, matching: .images).disabled(audio.busy)
                 Spacer()
-                Button("Imagem de teste") { audio.photo = AudioSession.testImage() }.disabled(audio.busy)
+                Menu {
+                    Button("Imagem de teste") { audio.photo = AudioSession.testImage() }
+                    if audio.photo != nil { Button("Remover seleção") { audio.photo = nil } }
+                } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("Opções SSTV") }.disabled(audio.busy)
             }
             if let pixels = audio.receivedImage {
                 Text(audio.receivedComplete ? "Imagem recebida" : "Prévia da recepção — pode estar incompleta").font(.caption)
@@ -162,7 +188,9 @@ struct AudioPane: View {
     }
     private var settings: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if !audio.sstv {
+            if settingsOnly || !audio.sstv {
+                Toggle("Enviar textos em partes", isOn: $audio.multiple)
+                    .disabled(!audio.ready || audio.busy).onChange(of: audio.multiple) { _ in audio.saveSettings() }
                 Text("Chave compartilhada · AES-256-GCM").font(.headline)
                 Text("Compartilhe somente com pessoas de confiança. O QR contém a chave secreta.").font(.footnote)
                 Toggle("Mostrar chave", isOn: $revealKey).disabled(audio.busy || !audio.ready)
@@ -223,6 +251,7 @@ private struct AudioGalleryThumbnail: View {
 private struct AudioGalleryDetail: View {
     @ObservedObject var audio: AudioSession
     let entry: AudioEntry
+    let onUse: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var pixels: [UInt32]?
     @State private var notice: String?
@@ -235,7 +264,7 @@ private struct AudioGalleryDetail: View {
                     Image(decorative: image, scale: 1).resizable().aspectRatio(4/3, contentMode: .fit).accessibilityLabel("Imagem SSTV")
                 }
                 Text(entry.date.formatted())
-                Button("Usar para transmitir") { if let pixels { audio.photo = pixels }; dismiss() }.disabled(pixels == nil || audio.busy)
+                Button("Usar para transmitir") { if let pixels { audio.photo = pixels; onUse() }; dismiss() }.disabled(pixels == nil || audio.busy)
                 #if os(iOS)
                 Button("Salvar em Fotos") {
                     guard let pixels else { return }; saving = true
