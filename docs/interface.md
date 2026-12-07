@@ -4,14 +4,14 @@ The main **ROMA** section is a unified inbox. It aggregates existing private con
 
 ## Navigation
 
-- **ROMA:** conversation list, latest-message previews, unread indicators, name/message search and an unread filter. New conversation opens the nearby-person picker.
-- **Bitchat:** the same existing Bitchat conversations, plus access to native channels, settings, verification and messaging features through the original workspace.
-- **Meshtastic:** Bluetooth radio selection, configuration download, existing channels/nodes and native text conversations. See the [radio integration and physical test plan](meshtastic.md).
+- **ROMA:** conversation list, latest-message previews, unread indicators, name/message search and an unread filter. New conversation opens a network picker. Bitchat opens the nearby-person picker. Meshtastic opens separate channel and node lists, with radio pairing available from the same flow.
+- **Bitchat:** the same existing Bitchat conversations, with access to native channels, verification and messaging through the original workspace.
+- **Meshtastic:** Bluetooth radio selection, configured channels and nodes, and native text conversations. See the [radio integration and physical test plan](meshtastic.md).
 - **Audio / Áudio:** separate foreground demonstration of SSTV Robot 36 image transmission/reception and Rattlegram text, with optional shared-key encryption for text. See [audio modes and the physical test plan](audio.md).
 
-The ROMA inbox aggregates the existing Bitchat conversations and the most recently used Meshtastic radio archive. Bitchat and Meshtastic remain distinct network identities. New network adapters must supply an explicit source label before their conversations can be aggregated. Do not infer network, identity verification or Roma membership from a nickname.
+The ROMA inbox shows Bitchat and the most recently used Meshtastic radio archive together, ordered by most recent activity and labeled by network. Search and the unread filter apply across both. The gear opens appearance, native Bitchat settings, Meshtastic radio settings and Audio settings. Bitchat and Meshtastic remain distinct network identities. New network adapters must supply an explicit source label before their conversations can be aggregated. Do not infer network, identity verification or Roma membership from a nickname.
 
-The shell uses system typography, generous touch targets, rounded search and filter controls, muted surfaces and the logo-derived orange palette. Light appearance is the default, with a persistent dark option, with Portuguese and English text. The iOS ROMA presentation uses flat surfaces and private-text bubbles, retaining rich-text interactions and delivery details. See the [visual identity specification](visual-identity.md) for shared colors and usage rules.
+The shell uses system typography, compact conversation rows and headers, accessible touch targets, muted surfaces and the logo-derived orange palette. Light appearance is the default, with a persistent dark option, with Portuguese and English text. The iOS ROMA presentation uses flat surfaces and private-text bubbles, retaining rich-text interactions and delivery details. See the [visual identity specification](visual-identity.md) for shared colors and usage rules.
 
 ## Integration boundaries
 
@@ -32,11 +32,11 @@ The updated iOS and Android apps were installed as upgrades. An additional iOS i
 ## UI acceptance checklist
 
 - Check empty and populated inboxes, long names, unread changes and offline retained conversations.
-- Search by name and preview; clear search; combine search with unread filtering.
-- Open a nearby contact, send and receive individual text, close the conversation and return to the inbox.
+- Search by name and preview, clear search and combine it with the unread menu. Verify cross-network order and labels.
+- Open New message and exercise both routes. Send to a nearby Bitchat contact, a Meshtastic node and a Meshtastic channel. Open the Meshtastic picker without a connection, pair the radio and continue selecting a destination.
 - Verify an incoming notification can open the intended conversation.
 - Switch between the three network sections and the Audio tab, then return to a conversation. Verify microphone/playback stop when leaving Audio.
-- Open native Bitchat channels/settings and confirm their functions remain reachable.
+- Open Settings from the gear. Check the appearance toggle, native Bitchat settings, radio administration and Audio settings.
 - Check Portuguese/English, light/dark, larger text, keyboard and safe-area layout.
 - Verify Meshtastic only unlocks sending after configuration completes and distinguishes Bluetooth writes from routing acknowledgements.
 - Repeat foreground Android–iPhone BLE messaging without internet after installing the UI.

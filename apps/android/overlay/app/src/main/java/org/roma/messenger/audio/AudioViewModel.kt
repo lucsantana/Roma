@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
+import org.roma.messenger.MessageParts
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicLong
@@ -19,7 +20,12 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
     var sstv by mutableStateOf(false)
     var encrypted by mutableStateOf(true)
     var sharedKey by mutableStateOf(AudioEnvelope.newKey())
-    var draft by mutableStateOf("")
+    private var drafts by mutableStateOf(mapOf<Boolean, String>())
+    var draft: String
+        get() = drafts[encrypted].orEmpty()
+        set(value) { drafts = drafts + (encrypted to value) }
+    var multiple by mutableStateOf(false)
+    var sequences by mutableStateOf(mapOf<String, AudioSequence>()); private set
     var vox by mutableStateOf(false)
     var busy by mutableStateOf(false); private set
     var status by mutableStateOf("Pronto"); private set
@@ -27,7 +33,7 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
     var progress by mutableFloatStateOf(0f); private set
     var receivedImage by mutableStateOf<Bitmap?>(null); private set
     var receivedComplete by mutableStateOf(false); private set
-    var photo by mutableStateOf(testImage())
+    var photo by mutableStateOf<Bitmap?>(null)
     var messages by mutableStateOf(listOf<AudioEntry>()); private set
     var gallery by mutableStateOf(listOf<AudioEntry>()); private set
     var ready by mutableStateOf(false); private set
@@ -40,6 +46,8 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
     private var healthy = true
     private var pendingEntry: AudioEntry? = null
     private var pendingImage: IntArray? = null
+    private var activeSequence: Pair<String, AudioSequence>? = null
+    var preparingSequence by mutableStateOf(false); private set
     private var receiveDeadline: AudioIdleDeadline? = null
     private var idleJob: Job? = null
     private val storageScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -70,10 +78,13 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val result = withContext(files) {
-                    Pair(archive.settings(epoch), listOf("secure", "open", "photo").associateWith { archive.page(it, null, epoch) })
+                    val kinds = listOf("secure", "open")
+                    val settings = archive.settings(epoch)
+                    val pending = kinds.mapNotNull { kind -> archive.sequence(kind, epoch)?.let { kind to it } }.toMap()
+                    Triple(settings, (kinds + "photo").associateWith { archive.page(it, null, epoch) }, pending)
                 }
                 if (archive.epoch != epoch) return@launch
-                sharedKey = result.first.sharedKey; vox = result.first.vox
+                sharedKey = result.first.sharedKey; vox = result.first.vox; multiple = result.first.multiple; sequences = result.third
                 messages = (result.second.getValue("secure") + result.second.getValue("open")).sortedBy { it.id }
                 gallery = result.second.getValue("photo")
                 more = result.second.filterValues { it.size == 50 }.keys
@@ -129,7 +140,7 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
         if (!ready || !healthy || busy) return
         try {
             sharedKey = AudioPairing.key(key)
-            val settings = AudioSettings(sharedKey, vox)
+            val settings = AudioSettings(sharedKey, vox, multiple)
             store { a, e -> a.saveSettings(settings, e) }
         } catch (e: Exception) { error = e.message }
     }
@@ -160,42 +171,120 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+    private val kind get() = if (encrypted) "secure" else "open"
+    private val keyID get() = if (encrypted) java.util.Base64.getEncoder().encodeToString(
+        java.security.MessageDigest.getInstance("SHA-256").digest(sharedKey.encodeToByteArray())) else null
+
+    fun discardSequence(kind: String) {
+        if (!ready || busy || preparingSequence) return
+        val expected = sequences[kind] ?: return
+        sequences = sequences - kind
+        store { a, e -> a.discardSequence(expected, kind, e) }
+    }
+
+    fun resumeSequence(encrypted: Boolean) {
+        if (!ready || busy || preparingSequence || sstv) return
+        this.encrypted = encrypted
+        val sequence = sequences[kind]
+        if (sequence == null || sequence.keyID != keyID) {
+            error = "A chave mudou. Descarte as partes pendentes ou recoloque a chave original."
+            return
+        }
+        sendSequence(sequence)
+    }
+
     fun send() {
-        if (!ready || !healthy || busy) return
-        val outgoingText = draft; val outgoingEncrypted = encrypted
-        val image = if (sstv) IntArray(320*240).also { photo.getPixels(it,0,320,0,0,320,240) } else null
-        val text = try { if (sstv) null else AudioEnvelope.encode(draft,encrypted,sharedKey) }
-            catch (e: Exception) { error=e.message; return }
+        if (!ready || !healthy || busy || preparingSequence) return
+        val image = if (sstv) photo?.let { bitmap ->
+            IntArray(320 * 240).also { bitmap.getPixels(it, 0, 320, 0, 0, 320, 240) }
+        } ?: return else null
+        val text = draft
+        if (image == null) {
+            if (text.isEmpty() || sequences[kind] != null) return
+            val parts = MessageParts.split(text, if (encrypted) 95 else 170, multiple) ?: return
+            if (parts.size > 1) { sendSequence(AudioSequence(parts, keyID = keyID)); return }
+        }
+        val wire = try { if (image == null) AudioEnvelope.encode(text, encrypted, sharedKey) else null }
+            catch (e: Exception) { error = e.message; return }
         val leading = if (vox) 1080 else 0
         runAudio("Transmitindo áudio — não confirma entrega") { token ->
-            val pcm = AudioNative.encode(text,image,leading) ?: error("Não foi possível gerar o áudio.")
-            if (generation.get()!=token) return@runAudio
-            val track = AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                .setAudioFormat(AudioFormat.Builder().setSampleRate(16000).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                .setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(16000).build()
-            player=track
-            try {
-                check(track.state==AudioTrack.STATE_INITIALIZED) { "Saída de áudio indisponível." }
-                track.play()
-                var offset=0
-                while(offset<pcm.size && generation.get()==token) {
-                    val n=track.write(pcm,offset,minOf(1600,pcm.size-offset),AudioTrack.WRITE_BLOCKING)
-                    check(n>0) { "Falha na reprodução ($n)." }; offset+=n
-                    update(token) { progress=offset.toFloat()/pcm.size }
-                }
-                while(generation.get()==token && track.playbackHeadPosition<offset) delay(25)
-                update(token) { stop("Transmitida — entrega não confirmada") }
-            } finally { if(player===track) player=null; runCatching { track.stop() }; track.release() }
+            play(AudioNative.encode(wire, image, leading) ?: error("Não foi possível gerar o áudio."), token)
+            update(token) { stop(TRANSMITTED) }
         }
         if (busy) {
             if (image != null) pendingImage = image
             else {
-                val entry = AudioEntry(outgoing = true, encrypted = outgoingEncrypted, text = outgoingText, state = "Transmitindo")
+                val entry = AudioEntry(outgoing = true, encrypted = encrypted, text = text, state = "Transmitindo")
                 pendingEntry = entry; append(entry); draft = ""
             }
         }
+    }
+
+    private fun sendSequence(sequence: AudioSequence) {
+        val kind = kind
+        val encrypted = encrypted
+        val key = sharedKey
+        val epoch = archiveEpoch
+        val leading = if (vox) 1080 else 0
+        runAudio("Preparando sequência") { token ->
+            for (index in sequence.next until sequence.parts.size) {
+                if (generation.get() != token) break
+                val part = sequence.parts[index]
+                val wire = AudioEnvelope.encode(part, encrypted, key)
+                val pcm = AudioNative.encode(wire, null, leading) ?: error("Não foi possível gerar o áudio.")
+                val entry = AudioEntry(outgoing = true, encrypted = encrypted, text = part, state = "Transmitindo")
+                val reserved = sequence.copy(next = index + 1, inFlight = entry)
+                val started = withContext(Dispatchers.Main) {
+                    if (generation.get() != token) return@withContext false
+                    preparingSequence = true
+                    try {
+                        withContext(files) { archive.reserveSequence(sequence.copy(next = index), reserved, kind, epoch) }
+                        if (archive.epoch != epoch) return@withContext false
+                        sequences = if (reserved.next < reserved.parts.size) sequences + (kind to reserved) else sequences - kind
+                        drafts = drafts - encrypted
+                        if (generation.get() != token) {
+                            val interrupted = entry.copy(state = "Resultado desconhecido — envio interrompido")
+                            messages = messages + interrupted
+                            finishReservation(kind, reserved, interrupted)
+                            return@withContext false
+                        }
+                        pendingEntry = entry
+                        activeSequence = kind to reserved
+                        messages = messages + entry
+                        status = "Transmitindo parte ${index + 1}/${sequence.parts.size}"
+                        true
+                    } catch (e: Exception) {
+                        if (archive.epoch == epoch) { healthy = false; ready = false }
+                        throw e
+                    } finally { preparingSequence = false }
+                }
+                if (!started) break
+                play(pcm, token)
+                withContext(Dispatchers.Main) { if (generation.get() == token) finishEntry(TRANSMITTED) }
+            }
+        }
+    }
+
+    private suspend fun play(pcm: ShortArray, token: Long) {
+        if (generation.get() != token) return
+        val track = AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(16000).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(16000).build()
+        player = track
+        try {
+            check(track.state == AudioTrack.STATE_INITIALIZED) { "Saída de áudio indisponível." }
+            track.play()
+            var offset = 0
+            while (offset < pcm.size && generation.get() == token) {
+                val n = track.write(pcm, offset, minOf(1600, pcm.size - offset), AudioTrack.WRITE_BLOCKING)
+                check(n > 0) { "Falha na reprodução ($n)." }
+                offset += n
+                update(token) { progress = offset.toFloat() / pcm.size }
+            }
+            while (generation.get() == token && track.playbackHeadPosition < offset) delay(25)
+        } finally { if (player === track) player = null; runCatching { track.stop() }; track.release() }
     }
     private fun recognized(token: Long) { update(token) { receiveDeadline?.recognized(android.os.SystemClock.elapsedRealtime()) } }
     @Suppress("MissingPermission")
@@ -265,14 +354,24 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
-    fun stop(outcome: String = "Cancelada") {
-        idleJob?.cancel(); idleJob=null; receiveDeadline=null
+    private fun finishReservation(kind: String, sequence: AudioSequence, entry: AudioEntry) {
+        store { a, e -> a.finishSequence(sequence, kind, entry, e) }
+    }
+    private fun finishEntry(outcome: String) {
         pendingEntry?.let { current ->
             pendingEntry = null
             val entry = current.copy(state = outcome)
             messages = messages.map { if (it.id == entry.id) entry else it }
-            store { a, e -> a.save(entry, epoch = e) }
+            val sequence = activeSequence
+            if (sequence == null) store { a, e -> a.save(entry, epoch = e) }
+            else finishReservation(sequence.first, sequence.second, entry)
+            activeSequence = null
         }
+    }
+    fun stop(outcome: String = "Cancelada") {
+        idleJob?.cancel(); idleJob = null; receiveDeadline = null
+        finishEntry(if (activeSequence != null && outcome != TRANSMITTED) "Resultado desconhecido — envio interrompido" else outcome)
+        activeSequence = null
         pendingImage?.let { image ->
             pendingImage = null
             if (outcome == "Transmitida — entrega não confirmada") append(AudioEntry(outgoing=true, encrypted=false, state=outcome), image)
@@ -282,7 +381,7 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
         focus?.let { audioManager.abandonAudioFocusRequest(it) }; focus=null
         busy=false; status="Pronto"; progress=0f
     }
-    private fun resetMemory() { messages=emptyList(); gallery=emptyList(); receivedImage=null; receivedComplete=false; photo=testImage(); draft=""; sharedKey=""; seen.clear(); vox=false; loadingPages=emptySet() }
+    private fun resetMemory() { messages=emptyList(); gallery=emptyList(); receivedImage=null; receivedComplete=false; photo=null; drafts=emptyMap(); sequences=emptyMap(); multiple=false; sharedKey=""; seen.clear(); vox=false; loadingPages=emptySet() }
     fun clear() {
         stop(); ready=false; AudioArchive.block(); val epoch=archive.epoch; resetMemory()
         storageScope.launch {
@@ -297,6 +396,7 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() { stop(); super.onCleared() }
 
     companion object {
+        private const val TRANSMITTED = "Transmitida — entrega não confirmada"
         private val instances=mutableListOf<java.lang.ref.WeakReference<AudioViewModel>>()
         private val files = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "roma-audio-archive").apply { isDaemon = true } }.asCoroutineDispatcher()
         fun clearForPanic(context: android.content.Context): Boolean {

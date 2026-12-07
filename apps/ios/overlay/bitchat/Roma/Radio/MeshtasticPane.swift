@@ -5,13 +5,13 @@ import SwiftUI
 struct MeshtasticPane: View {
     @ObservedObject var radio: MeshtasticSession
     @State private var selected: String?
-    @State private var draft = ""
+    @Binding var choosingDestination: Bool
     @State private var channel: UInt32 = 0
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(spacing: 12) {
-            HStack {
+            if selected == nil { HStack {
                 VStack(alignment: .leading) {
                     Text(radio.radioName).font(.headline)
                     Text(radio.state).font(.caption).foregroundStyle(.secondary)
@@ -19,8 +19,8 @@ struct MeshtasticPane: View {
                 Spacer()
                 if radio.ready || radio.state == "Conectando" || radio.state == "Carregando configuração" {
                     Button("Desconectar") { radio.disconnect(); selected = nil }
-                } else { Button(radio.scanning ? "Buscando…" : "Buscar rádio") { selected = nil; draft = ""; radio.scan() }.disabled(radio.scanning) }
-            }.padding(.horizontal, 20)
+                } else { Button(radio.scanning ? "Buscando…" : "Conectar rádio") { radio.scan() }.disabled(radio.scanning) }
+            }.padding(.horizontal, 16) }
             if let error = radio.error { Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal, 20).accessibilityLabel("Erro: \(error)") }
             if let selected {
                 HStack {
@@ -49,15 +49,30 @@ struct MeshtasticPane: View {
                         if let last = radio.messages.last(where: { $0.thread == selected }) { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
                     }
                 }
-                HStack {
-                    TextField("Mensagem (até 200 bytes)", text: $draft, axis: .vertical).lineLimit(1...4)
-                    Button {
-                        radio.send(draft, thread: selected, channel: selected.hasPrefix("c:") ? (UInt32(selected.dropFirst(2)) ?? channel) : channel)
-                        if radio.error == nil { draft = "" }
-                    } label: { Image(systemName: "paperplane.fill").frame(width: 44, height: 44) }
-                        .accessibilityLabel("Enviar por Meshtastic")
-                        .disabled(!radio.ready || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.utf8.count > 200)
-                }.padding(12).background(RomaPalette.surface(scheme), in: RoundedRectangle(cornerRadius: 22)).padding(.horizontal, 16)
+                let target = UInt32(selected.dropFirst(2)).flatMap { selected.hasPrefix("c:") ? $0 : nil } ?? channel
+                let limit = radio.textLimit(thread: selected, channel: target)
+                let draft = Binding(get: { radio.draft(selected) }, set: { radio.setDraft($0, thread: selected) })
+                if radio.activeBatch != nil {
+                    Button("Parar sequência") { radio.stopSequence() }
+                } else if let pending = radio.pendingBatch(thread: selected) {
+                    HStack {
+                        Button("Retomar envio") { radio.resume(pending) }.disabled(!radio.canResumeBatch)
+                        Menu { Button("Descartar partes pendentes", role: .destructive) { radio.discardBatch(pending) } }
+                        label: { Image(systemName: "ellipsis.circle").accessibilityLabel("Opções da sequência") }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        LimitedMessageField(text: draft, limit: limit, multiple: radio.multiple).id(selected)
+                        Button {
+                            if radio.send(draft.wrappedValue, thread: selected, channel: target) { draft.wrappedValue = "" }
+                        } label: { Image(systemName: "paperplane.fill").frame(width: 44, height: 44) }
+                            .accessibilityLabel("Enviar por Meshtastic")
+                            .disabled(!radio.ready || radio.activeBatch != nil || draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                                      MessageParts.split(draft.wrappedValue, limit: limit, multiple: radio.multiple) == nil)
+                    }
+                    Text(MessageParts.counter(draft.wrappedValue, limit: limit, multiple: radio.multiple)).font(.caption).foregroundStyle(.secondary)
+                }.padding(.horizontal, 16)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
@@ -81,7 +96,7 @@ struct MeshtasticPane: View {
                                 Button { open("n:\(node.id)") } label: { Label(node.name, systemImage: "person.crop.circle").padding(.vertical, 8) }
                             }
                         }
-                        if !radio.threads.isEmpty {
+                        if !choosingDestination && !radio.threads.isEmpty {
                             Text("Conversas Meshtastic").font(.headline)
                             ForEach(radio.threads) { thread in
                                 Button { open(thread.id) } label: {
@@ -92,13 +107,16 @@ struct MeshtasticPane: View {
                                 }.buttonStyle(.plain)
                             }
                         }
-                        Text("Conecte um rádio com firmware Meshtastic e aceite o pareamento Bluetooth se solicitado. Para conversar por LoRa, os rádios precisam de configurações compatíveis e antenas adequadas.").font(.footnote).foregroundStyle(.secondary)
-                        Text("Mensagens individuais exigem PKI Meshtastic; se faltarem chaves, o envio falha. Canais usam a proteção configurada no rádio. Envio ao rádio, ACK da rede e leitura são estados diferentes. Esta integração não faz ponte automática com o Bitchat.").font(.footnote).foregroundStyle(.secondary)
                     }.padding(20)
                 }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(.bottom, 8)
-            .onAppear { if let thread = radio.requestedThread { open(thread); radio.requestedThread = nil } }
+            .onAppear { openRequested() }
+            .onChange(of: radio.requestedThread) { _ in openRequested() }
+            .onChange(of: choosingDestination) { if $0 { selected = nil } }
     }
-    private func open(_ thread: String) { selected = thread; draft = ""; radio.markRead(thread) }
+    private func openRequested() {
+        if let thread = radio.requestedThread { open(thread); radio.requestedThread = nil }
+    }
+    private func open(_ thread: String) { selected = thread; choosingDestination = false; radio.markRead(thread) }
 }

@@ -6,6 +6,47 @@ import Testing
 
 @MainActor
 struct RadioCodecTests {
+    @Test func limitsAndPartNumberingPreserveGraphemes() throws {
+        for limit in [95, 170, 200, 43] {
+            let full = String(repeating: "a", count: limit)
+            #expect(MessageParts.split(full, limit: limit, multiple: true) == [full])
+            #expect(MessageParts.split(full + "á", limit: limit, multiple: false) == nil)
+            #expect(!MessageParts.fitsEdit(full + "á", replacing: full, limit: limit, multiple: false))
+            #expect(MessageParts.fitsEdit(full + "b", replacing: full + "á", limit: limit, multiple: false))
+            for total in 2...5 {
+                let prefix = String(repeating: "a", count: limit - 5)
+                let text = prefix + String(repeating: "👩🏽‍💻", count: 1) + String(repeating: "b", count: (total - 1) * (limit - 4) - 19)
+                let packets = try #require(MessageParts.split(text, limit: limit, multiple: true))
+                #expect(packets.count == total)
+                #expect(packets.allSatisfy { $0.utf8.count <= limit })
+                #expect(packets.enumerated().allSatisfy { $0.element.hasPrefix("\($0.offset + 1)/\(total) ") })
+                #expect(packets.map { String($0.dropFirst(4)) }.joined() == text)
+                #expect(packets[1].dropFirst(4).first == "👩🏽‍💻")
+            }
+            #expect(MessageParts.split(String(repeating: "a", count: (limit - 4) * 5 + 1), limit: limit, multiple: true) == nil)
+        }
+    }
+
+    @Test func officialChannelLinkPlansAddAndReplaceWithoutChangingLocalPower() throws {
+        var channel = Channel(); channel.index = 0; channel.role = .primary
+        channel.settings.name = "Fixture"; channel.settings.psk = Foundation.Data(repeating: 42, count: 16)
+        var lora = Config.LoRaConfig(); lora.modemPreset = .longFast; lora.usePreset = true
+        lora.hopLimit = 4; lora.txPower = 12
+        let url = try RadioChannelLink.encode(channels: [channel], lora: lora)
+        let input = try RadioChannelLink.decode(url)
+        #expect(input.settings.first?.psk == channel.settings.psk)
+        #expect(input.loraConfig.txPower == 0)
+        let adding = try RadioChannelLink.edit(input, replacing: false, installed: [:], lora: lora)
+        #expect(adding.channels.first?.index == 1 && adding.channels.first?.role == .secondary)
+        #expect(throws: RadioEditError.self) { try RadioChannelLink.edit(input, replacing: false, installed: [0: channel], lora: lora) }
+        var local = lora; local.hopLimit = 2; local.txPower = 8
+        let replacement = try RadioChannelLink.edit(input, replacing: true, installed: [1: adding.channels[0]], lora: local)
+        #expect(replacement.channels.map(\.role) == [.primary, .disabled])
+        #expect(replacement.lora?.txPower == 8 && replacement.lora?.hopLimit == 4)
+        #expect(replacement.commands.first?.beginEditSettings == true && replacement.commands.last?.commitEditSettings == true)
+        #expect(throws: RadioEditError.self) { try RadioChannelLink.decode("https://example.test/e/#abc") }
+    }
+
     @Test func handshakeUsesOfficialField() throws {
         #expect(try RadioCodec.config(1) == Foundation.Data([0x18, 0x01]))
     }

@@ -33,7 +33,9 @@ data class AudioEntry(
         }
     }
 }
-data class AudioSettings(val sharedKey: String = AudioEnvelope.newKey(), val vox: Boolean = false)
+data class AudioSettings(val sharedKey: String = AudioEnvelope.newKey(), val vox: Boolean = false, val multiple: Boolean = false)
+data class AudioSequence(val parts: List<String>, val next: Int = 0, val keyID: String?, val inFlight: AudioEntry? = null,
+    val id: String = UUID.randomUUID().toString(), val process: String? = null)
 class AudioIdleDeadline(now: Long) {
     var deadline = now + 60_000L; private set
     fun recognized(now: Long) { deadline = now + 60_000L }
@@ -60,6 +62,7 @@ class AudioArchive internal constructor(
     }
 ) {
     companion object {
+        private val sequenceProcess = UUID.randomUUID().toString()
         private const val KEY_ALIAS = "roma_audio_archive_v1"
         private val lock = Any()
         private var revision = 0L
@@ -99,14 +102,69 @@ class AudioArchive internal constructor(
     fun settings(epoch: Long): AudioSettings = checked(epoch) {
         if (file("settings").exists() || file("settings.bak").exists()) {
             val json = JSONObject(read("settings").toString(Charsets.UTF_8))
-            AudioSettings(AudioPairing.key(json.getString("sharedKey")), json.getBoolean("vox"))
+            AudioSettings(AudioPairing.key(json.getString("sharedKey")), json.getBoolean("vox"), json.optBoolean("multiple"))
         } else {
             check(!root.exists() || root.list()?.isEmpty() == true) { "Configuração de áudio indisponível. Os dados foram preservados." }
             AudioSettings().also { saveSettings(it, epoch) }
         }
     }
     fun saveSettings(settings: AudioSettings, epoch: Long) = checked(epoch) {
-        write(JSONObject().put("sharedKey", settings.sharedKey).put("vox", settings.vox).toString().toByteArray(Charsets.UTF_8), "settings")
+        write(JSONObject().put("sharedKey", settings.sharedKey).put("vox", settings.vox).put("multiple", settings.multiple).toString().toByteArray(Charsets.UTF_8), "settings")
+    }
+    private fun readSequence(kind: String): AudioSequence? {
+        val name = "pending-$kind"
+        if (!file(name).exists() && !file("$name.bak").exists()) return null
+        val json = JSONObject(read(name).toString(Charsets.UTF_8))
+        val parts = json.getJSONArray("parts").let { a -> List(a.length()) { a.getString(it) } }
+        val next = json.getInt("next")
+        require(parts.size in 2..5 && next in 0..parts.size)
+        val entry = json.optJSONObject("inFlight")?.let { AudioEntry.read(it.toString().encodeToByteArray()) }
+        return AudioSequence(parts, next, json.optString("key").ifEmpty { null }, entry,
+            json.getString("id"), json.optString("process").ifEmpty { null })
+    }
+
+    fun sequence(kind: String, epoch: Long): AudioSequence? = checked(epoch) {
+        val value = readSequence(kind) ?: return@checked null
+        val remaining = value.takeIf { it.next < it.parts.size }?.copy(inFlight = null, process = null)
+        value.inFlight?.let { entry ->
+            if (value.process == sequenceProcess) return@checked null
+            if (!file(entry.filename).exists() && !file(entry.filename + ".bak").exists()) {
+                save(entry.copy(state = "Resultado desconhecido — envio interrompido"), epoch = epoch)
+            }
+            saveSequence(remaining, kind, epoch)
+        }
+        remaining
+    }
+    fun reserveSequence(expected: AudioSequence, reservation: AudioSequence, kind: String, epoch: Long) = checked(epoch) {
+        val current = readSequence(kind)
+        check((current == null && expected.next == 0) ||
+            (current?.id == expected.id && current.next == expected.next && current.inFlight == null)) {
+            "A sequência mudou em outra janela. Reabra a conversa."
+        }
+        saveSequence(reservation.copy(process = sequenceProcess), kind, epoch)
+    }
+
+    fun finishSequence(reservation: AudioSequence, kind: String, entry: AudioEntry, epoch: Long) = checked(epoch) {
+        save(entry, epoch = epoch)
+        val current = readSequence(kind)
+        if (current?.id == reservation.id && current.next == reservation.next) {
+            saveSequence(current.takeIf { it.next < it.parts.size }?.copy(inFlight = null, process = null), kind, epoch)
+        }
+    }
+
+    fun discardSequence(expected: AudioSequence, kind: String, epoch: Long) = checked(epoch) {
+        val current = readSequence(kind)
+        if (current?.id == expected.id && current.next == expected.next && current.inFlight == null) {
+            saveSequence(null, kind, epoch)
+        }
+    }
+
+    fun saveSequence(value: AudioSequence?, kind: String, epoch: Long) = checked(epoch) {
+        val name = "pending-$kind"
+        if (value == null) android.util.AtomicFile(file(name)).delete()
+        else write(JSONObject().put("parts",org.json.JSONArray(value.parts)).put("next",value.next)
+            .put("id",value.id).put("process",value.process.orEmpty()).put("key",value.keyID.orEmpty()).put("inFlight", value.inFlight?.let { JSONObject(it.json().decodeToString()) })
+            .toString().encodeToByteArray(), name)
     }
     fun save(entry: AudioEntry, pixels: IntArray? = null, epoch: Long) = checked(epoch) {
         if (pixels != null) {
