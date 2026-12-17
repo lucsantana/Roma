@@ -28,7 +28,7 @@ The [visual identity](docs/visual-identity.md) defines the logo-derived palette 
 
 The [Audio demonstration](docs/audio.md) adds a separate native tab for Robot 36 SSTV images and Rattlegram-compatible text through speakers/microphones or compatible system USB audio interfaces. Separate encrypted/open text conversations use optional shared-key AES-GCM; SSTV is explicitly open. Audio includes protected local history, a gallery, QR key pairing and a receive inactivity timeout. The [delivery and validation record](docs/audio.md#delivery-and-validation-record-2026-12-02) distinguishes automated checks and partial device checks from the remaining cross-phone/USB/radio acceptance. Automatic PTT control is not implemented.
 
-The [desktop plan](docs/desktop.md) covers macOS, Windows and Linux. The macOS app is built from the same Swift sources as iOS and adds Meshtastic over USB; Windows and Linux are planned.
+The [desktop plan](docs/desktop.md) covers macOS, Windows and Linux. The macOS app is built from the same Swift sources as iOS and adds Meshtastic over USB. Windows and Linux use Kotlin with Compose Desktop; the foundation (shell, JVM Bitchat core and CI installers) is in progress.
 
 ## Get started
 

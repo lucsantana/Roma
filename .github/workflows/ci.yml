@@ -99,3 +99,47 @@ jobs:
           name: roma-macos-debug
           path: roma-macos-debug.zip
           if-no-files-found: error
+
+  desktop:
+    name: Desktop ${{ matrix.name }} build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            package: packageMsi
+            artifact: roma-windows-debug
+            files: .build/desktop/app/build/compose/binaries/main/msi/*.msi
+          - name: Linux
+            os: ubuntu-latest
+            package: packageDeb
+            artifact: roma-linux-debug
+            files: .build/desktop/app/build/compose/binaries/main/deb/*.deb
+    env:
+      PYTHONUTF8: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: python scripts/prepare.py desktop
+      - name: Test and package unsigned installer
+        working-directory: .build/desktop
+        run: ./gradlew test :app:${{ matrix.package }} --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            ${{ matrix.files }}
+            .build/desktop/roma-build.json
+          if-no-files-found: error

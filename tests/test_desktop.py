@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import json
 from pathlib import Path
 import plistlib
+import subprocess
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,6 +32,83 @@ class DesktopTests(unittest.TestCase):
             for api in ("NSSavePanel", "connectSerial", "sideRail"):
                 if api in text:
                     self.assertIn("#if os(macOS)", text, f"{name} uses {api}")
+
+    def test_ci_builds_windows_and_linux_installers(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        for needle in ("windows-latest", "packageMsi", "roma-windows-debug", "packageDeb", "roma-linux-debug",
+                       "python scripts/prepare.py desktop"):
+            self.assertIn(needle, workflow)
+
+    def test_desktop_core_is_unchanged_bitchat_source(self):
+        desktop = ROOT / ".build/desktop"
+        self.assertTrue(desktop.exists(), "Prepare desktop before running tests")
+        manifest = json.loads((desktop / "roma-build.json").read_text())
+        self.assertEqual(manifest["upstream"], json.loads((ROOT / "upstream.lock.json").read_text())["android"])
+        cache = ROOT / ".upstream" / manifest["upstream"]["cache"]
+        revision = manifest["upstream"]["revision"]
+        core = desktop / "bitchat-core/src/main/java"
+        files = sorted(core.rglob("*.kt")) + sorted(core.rglob("*.java"))
+        self.assertGreater(len(files), 40)
+        for path in files:
+            upstream = subprocess.check_output(
+                ["git", "show", f"{revision}:app/src/main/java/{path.relative_to(core).as_posix()}"], cwd=cache)
+            self.assertEqual(path.read_bytes(), upstream, path.name)
+            self.assertNotRegex(path.read_text(encoding="utf-8"), r"(?m)^import (android\.(content|bluetooth)|androidx\.)")
+
+    def test_desktop_uses_shared_palette_icons_and_strings(self):
+        generated = ROOT / ".build/desktop/app/src/main/kotlin/org/roma/desktop/generated"
+        palette = json.loads((ROOT / "design/palette.json").read_text())
+        kotlin = (generated / "RomaPalette.kt").read_text(encoding="utf-8")
+        for mode in ("light", "dark"):
+            for role, value in palette[mode].items():
+                self.assertIn(f"{role} = Color(0xFF{value[1:]})", kotlin)
+        icons = (generated / "RomaIcons.kt").read_text(encoding="utf-8")
+        for svg in (ROOT / "design/icons/svg").glob("*.svg"):
+            self.assertIn(f'glyph("{svg.stem}"', icons)
+        strings = (generated / "RomaStrings.kt").read_text(encoding="utf-8")
+        self.assertIn('"roma_tab_settings" to "Ajustes"', strings)
+
+    def test_desktop_audio_shares_android_code_and_tests(self):
+        desktop = ROOT / ".build/desktop"
+        android = ROOT / "apps/android/overlay/app/src"
+        pairs = {
+            "main/cpp/AudioJni.cpp": "native/AudioJni.cpp",
+            "main/java/org/roma/messenger/audio/AudioEnvelope.kt": "app/src/main/kotlin/org/roma/messenger/audio/AudioEnvelope.kt",
+            "main/java/org/roma/messenger/audio/AudioModels.kt": "app/src/main/kotlin/org/roma/messenger/audio/AudioModels.kt",
+            "test/java/org/roma/messenger/audio/AudioEnvelopeTest.kt": "app/src/test/kotlin/org/roma/messenger/audio/AudioEnvelopeTest.kt",
+        }
+        for source, target in pairs.items():
+            self.assertEqual((android / source).read_bytes(), (desktop / target).read_bytes(), source)
+        archive_test = (desktop / "app/src/test/kotlin/org/roma/messenger/audio/AudioArchiveTest.kt").read_text(encoding="utf-8")
+        self.assertNotIn("Robolectric", archive_test)
+        self.assertIn("fun pagingPersistenceRotationAndPanicBarrier", archive_test)
+        build = (ROOT / "apps/desktop/app/build.gradle.kts").read_text()
+        self.assertIn('systemProperty("roma.native.dir"', build)
+        self.assertIn("appResourcesRootDir.set(nativeResources)", build)
+
+    def test_desktop_radio_shares_android_code_and_reaches_usb_ble_and_tcp(self):
+        desktop = ROOT / ".build/desktop"
+        android = ROOT / "apps/android/overlay/app/src"
+        pairs = {
+            "main/java/org/roma/messenger/radio/RadioModels.kt": "app/src/main/kotlin/org/roma/messenger/radio/RadioModels.kt",
+            "test/java/org/roma/messenger/radio/RadioCodecTest.kt": "app/src/test/kotlin/org/roma/messenger/radio/RadioCodecTest.kt",
+        }
+        for source, target in pairs.items():
+            self.assertEqual((android / source).read_bytes(), (desktop / target).read_bytes(), source)
+        versions = (ROOT / "apps/desktop/gradle/libs.versions.toml").read_text()
+        lock = json.loads((ROOT / "meshtastic.lock.json").read_text())
+        self.assertIn(f'meshtastic-protobufs = "{lock["android"]["version"]}"', versions)
+        radio = ROOT / "apps/desktop/app/src/main/kotlin/org/roma/desktop/radio"
+        links = (radio / "RadioLink.kt").read_text(encoding="utf-8") + (radio / "BleRadio.kt").read_text(encoding="utf-8")
+        for name in ("class SerialLink", "class TcpLink", "class BleRadioLink", "6ba1b218-15a8-461f-9fa8-5dcae273eafd"):
+            self.assertIn(name, links)
+        self.assertIn("4403", links)
+        cmake = (ROOT / "apps/desktop/native/CMakeLists.txt").read_text()
+        self.assertIn("roma_ble", cmake)
+
+    def test_desktop_settings_warn_that_tor_is_off(self):
+        text = (ROOT / "apps/desktop/app/src/main/kotlin/org/roma/desktop/RomaStrings.kt").read_text(encoding="utf-8")
+        self.assertIn("Tor indisponível no computador", text)
 
 
 if __name__ == "__main__":
