@@ -264,6 +264,24 @@ def configure_ios_ble_discovery(tree: Path) -> None:
                   '    static let serviceUUID = CBUUID(string: "F47B5E2D-4A9E-4C5A-9B3F-8E1D2C3A4B5C") // mainnet\n')
 
 
+def configure_ios_links(tree: Path) -> None:
+    # Links Roma creates for itself (chat mentions, location channels, notification taps, share handoff)
+    # use roma://, so iOS never hands them to the original Bitchat app when both are installed.
+    # bitchat:// stays registered and accepted for links and QR codes that come from Bitchat peers.
+    app = tree / "bitchat"
+    replace_exact(app / "App/AppRuntime.swift", 'if url.scheme == "bitchat", url.host == "share" {',
+                  'if url.scheme == "roma" || url.scheme == "bitchat", url.host == "share" {')
+    replace_exact(app / "Views/MessageListView.swift", 'guard url.scheme == "bitchat" else { return }',
+                  'guard url.scheme == "roma" || url.scheme == "bitchat" else { return }')
+    replace_exact(app / "Services/NotificationService.swift", '"bitchat://geohash/\\(geohash)"', '"roma://geohash/\\(geohash)"')
+    formatter = app / "ViewModels/ChatMessageFormatter.swift"
+    replace_exact(formatter, 'URL(string: "bitchat://user/', 'URL(string: "roma://user/', 3)
+    replace_exact(formatter, 'URL(string: "bitchat://geohash/', 'URL(string: "roma://geohash/')
+    for name, old in (("Services/NotificationServiceTests.swift", '"bitchat://geohash/87yv"'),
+                      ("Services/NotificationRedactionTests.swift", '"bitchat://geohash/u4pruyd"')):
+        replace_exact(tree / "bitchatTests" / name, old, old.replace("bitchat://", "roma://"))
+
+
 def configure_ios_presentation(tree: Path) -> None:
     theme = tree / "bitchat/Utils/Theme.swift"
     replace_exact(theme, 'case .liquidGlass: return "app_info.appearance.liquid_glass"',
@@ -324,6 +342,7 @@ def configure_ios(tree: Path) -> None:
     replace_exact(model, '        let recoveryIntent = panicRecoveryOperations.begin()',
                   '        let recoveryIntent = panicRecoveryOperations.begin()\n        AudioSession.stopForPanic()\n        MeshtasticSession.stopForPanic()')
     configure_ios_ble_discovery(tree)
+    configure_ios_links(tree)
     replace_exact(tree / "bitchat/BitchatApp.swift", "            ContentView()",
                   "            RomaRootView(runtime: runtime) { ContentView() }")
     replace_exact(tree / "bitchat/BitchatApp.swift", "private var appThemeRawValue = AppTheme.matrix.rawValue",
@@ -343,6 +362,9 @@ def configure_ios(tree: Path) -> None:
         data["CFBundleDisplayName"] = "ROMA Dev"
         if path.name == "Info.plist" and path.parent.name == "bitchat":
             data["NSPhotoLibraryAddUsageDescription"] = "ROMA saves SSTV images to Photos only when you choose Save to Photos."
+            if data.get("CFBundleURLTypes") != [{"CFBundleURLSchemes": ["bitchat"]}]:
+                raise ValueError("Upstream URL schemes changed")
+            data["CFBundleURLTypes"] = [{"CFBundleURLSchemes": ["roma", "bitchat"]}]
             data["NSMicrophoneUsageDescription"] = "ROMA uses the microphone to receive SSTV images and audio text, record voice notes and use live push-to-talk."
         for key, value in data.items():
             if key.startswith("NS") and key.endswith("UsageDescription") and isinstance(value, str):

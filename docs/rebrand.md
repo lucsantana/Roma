@@ -31,13 +31,14 @@ A grande maioria são nomes internos de código (pacote `com.bitchat.android`, m
 | Android: página de download pelo hotspot e nome do arquivo | "Download BitChat", `bitchat-x.apk` | "Download ROMA", `roma-x.apk` |
 | Android: título da tela de compartilhar o app (manifesto) | Share BitChat | Share ROMA |
 | Telas do Roma (iOS e Android) | "Bitchat" no topo da área Bluetooth, "Bluetooth · Bitchat", "disponíveis no Bitchat", "Abra o ROMA ou Bitchat" | "Bluetooth", "Malha Bluetooth", "disponíveis via Bluetooth", "Abra o ROMA" |
+| iOS/macOS: links que o próprio Roma cria (menções e canais no chat, toque em notificação, retorno da extensão de compartilhar) | `bitchat://…`, que o sistema podia entregar ao Bitchat original | `roma://…`; o app registra `roma` e continua aceitando `bitchat` |
 | Aviso Meshtastic (iOS e Android) | "ponte automática com o Bitchat" | "ponte automática com as conversas Bluetooth" |
 
 ## Mantido de propósito (compatibilidade ou uso interno)
 
 | O quê | Por que fica |
 | --- | --- |
-| Links `bitchat://` (verificação por QR, canais `bitchat://geohash/…`, usuários) e o esquema de URL registrado | É o formato que os aparelhos Bitchat geram e leem. Trocar quebra a verificação e os convites com quem usa Bitchat. |
+| Links `bitchat://` recebidos de fora (verificação por QR, convites de canal `bitchat://geohash/…`) e o esquema `bitchat` registrado junto com `roma` | É o formato que os aparelhos Bitchat geram e leem. Trocar quebra a verificação e os convites com quem usa Bitchat. |
 | Contextos de assinatura e criptografia (`bitchat-vouch-v1`, `bitchat-verify-v1`, `bitchat-group-v1`, `bitchat-prekey-v1`, …) | Fazem parte do protocolo. Trocar impede a conversa com qualquer outro aparelho. |
 | Prefixo `bitchat1:` nas mensagens via Nostr e UUID do serviço Bluetooth | Protocolo de rede. |
 | Chaves de armazenamento e Keychain (`bitchat.nickname`, `bitchat.keychain`, …) | Trocar apagaria identidade, apelido e conversas já salvas. |

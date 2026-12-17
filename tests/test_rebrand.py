@@ -74,6 +74,21 @@ class GeneratedBrandTests(unittest.TestCase):
         header = (self.ios / "bitchat/Views/ContentHeaderView.swift").read_text()
         self.assertIn('Text(verbatim: "ROMA/")', header)
 
+    def test_ios_links_roma_creates_open_roma(self):
+        plist = plistlib.loads((self.ios / "bitchat/Info.plist").read_bytes())
+        self.assertEqual(plist["CFBundleURLTypes"], [{"CFBundleURLSchemes": ["roma", "bitchat"]}])
+        app = self.ios / "bitchat"
+        for name in ("ViewModels/ChatMessageFormatter.swift", "Services/NotificationService.swift"):
+            source = (app / name).read_text()
+            self.assertNotIn('"bitchat://user/', source)
+            self.assertNotIn('"bitchat://geohash/\\(geohash)"', source)
+        self.assertIn('url.scheme == "roma" || url.scheme == "bitchat", url.host == "share"',
+                      (app / "App/AppRuntime.swift").read_text())
+        self.assertIn('guard url.scheme == "roma" || url.scheme == "bitchat" else',
+                      (app / "Views/MessageListView.swift").read_text())
+        # Bitchat peers still verify each other with bitchat:// QR codes.
+        self.assertIn('comps.scheme = "bitchat"', (app / "Services/VerificationService.swift").read_text())
+
     def test_android_resources_name_roma(self):
         leaks = []
         for path in sorted((self.android / "app/src/main/res").glob("values*/*.xml")):
