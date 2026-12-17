@@ -51,6 +51,8 @@ final class AudioSession: ObservableObject {
     private var idleDeadline: AudioIdleDeadline?
     #if os(iOS)
     private var previousIdleSetting: Bool?
+    #else
+    private var activity: NSObjectProtocol?
     #endif
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
@@ -90,6 +92,14 @@ final class AudioSession: ObservableObject {
             UIApplication.shared.isIdleTimerDisabled = true
         } else if let previous = previousIdleSetting {
             UIApplication.shared.isIdleTimerDisabled = previous; previousIdleSetting = nil
+        }
+        #else
+        // A desktop station must not sleep in the middle of an SSTV image or a text burst.
+        if value, activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled, .idleDisplaySleepDisabled],
+                                                             reason: "ROMA Áudio transmitindo ou recebendo")
+        } else if !value, let current = activity {
+            ProcessInfo.processInfo.endActivity(current); activity = nil
         }
         #endif
     }

@@ -3,12 +3,17 @@ import CryptoKit
 import SwiftUI
 import PhotosUI
 import Photos
+import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+#endif
 
 /// Audio workspace: one conversation with an encryption lock in the composer, one big listen button,
 /// and SSTV images with their gallery. Key, VOX and storage live in Settings › Audio.
 struct AudioPane: View {
     @ObservedObject var audio: AudioSession
     @State private var selectedPhoto: PhotosPickerItem?
+    @State private var importing = false
     @State private var selectedImage: AudioEntry?
     @State private var showSettings = false
     @Environment(\.scenePhase) private var phase
@@ -59,12 +64,26 @@ struct AudioPane: View {
             if value == .background || (value == .inactive && audio.busy) { audio.stop() }
         }
         .onDisappear { audio.stop(); audio.markRead(nil) }
-        .sheet(item: $selectedImage) { entry in AudioGalleryDetail(audio: audio, entry: entry) }
+        .sheet(item: $selectedImage) { entry in AudioGalleryDetail(audio: audio, entry: entry).romaSheetFrame() }
         .sheet(isPresented: $showSettings) {
             NavigationStack {
                 RomaAudioSettingsView(audio: audio)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button(romaText("roma_done")) { showSettings = false } } }
-            }.tint(accent)
+            }.tint(accent).romaSheetFrame()
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.image]) { result in
+            // Desktop: photos usually live in folders, not in the Photos library.
+            let epoch = audio.contentEpoch
+            switch result {
+            case .success(let url):
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    let data = try Data(contentsOf: url)
+                    if audio.contentEpoch == epoch, audio.ready, !audio.busy { try audio.loadPhoto(data) }
+                } catch { audio.error = error.localizedDescription }
+            case .failure(let error): audio.error = error.localizedDescription
+            }
         }
     }
 
@@ -199,10 +218,17 @@ struct AudioPane: View {
                             .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 8)).padding(10)
                     }
                 HStack(spacing: 10) {
+                    #if os(macOS)
+                    Button { importing = true } label: {
+                        HStack(spacing: 8) { RomaGlyph(.image, size: 20); Text("Escolher imagem") }
+                    }
+                    .buttonStyle(RomaSecondaryButtonStyle())
+                    #else
                     PhotosPicker(selection: $selectedPhoto, matching: .images) {
                         HStack(spacing: 8) { RomaGlyph(.image, size: 20); Text("Escolher foto") }
                     }
                     .buttonStyle(RomaSecondaryButtonStyle())
+                    #endif
                     Button { audio.send() } label: {
                         HStack(spacing: 8) { RomaGlyph(.send, size: 20); Text("Transmitir") }
                     }
@@ -348,7 +374,7 @@ struct RomaAudioSettingsView: View {
                 .frame(height: 320).clipShape(RoundedRectangle(cornerRadius: 16))
                 if let error = audio.error { Text(error).font(.footnote).foregroundStyle(RomaPalette.accent(scheme)) }
                 Button(romaText("roma_cancel")) { scanner = false }
-            }.padding()
+            }.padding().romaSheetFrame(minHeight: 460)
         }
         .alert("Colar chave", isPresented: $pasting) {
             SecureField("Chave em Base64", text: $keyInput)
@@ -409,9 +435,19 @@ private struct AudioGalleryDetail: View {
                         saving = false
                     }
                 }.disabled(pixels == nil || saving)
+                #else
+                Button("Salvar imagem…") {
+                    guard let pixels else { return }
+                    do { if try AudioImageExport.save(pixels, date: entry.date) { notice = "Imagem salva." } }
+                    catch { notice = error.localizedDescription }
+                }.disabled(pixels == nil)
                 #endif
                 Button("Excluir do ROMA", role: .destructive) { audio.delete(entry); dismiss() }
+                #if os(macOS)
+                Text("Arquivos salvos fora do ROMA ficam fora da limpeza do ROMA.").font(.footnote)
+                #else
                 Text("Cópias exportadas para Fotos ficam fora da limpeza do ROMA.").font(.footnote)
+                #endif
                 if let notice { Text(notice).font(.footnote) }
                 Button("Fechar") { dismiss() }
             }.padding()
@@ -429,6 +465,29 @@ enum AudioPhotoExport {
         guard allowed == .authorized || allowed == .limited else { throw AudioEnvelope.Failure("Autorize adicionar imagens em Fotos nas configurações do ROMA.") }
         guard let image = AudioSession.cgImage(pixels) else { throw AudioEnvelope.Failure("Imagem inválida.") }
         try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.creationRequestForAsset(from: UIImage(cgImage: image)) }
+    }
+}
+#endif
+#if os(macOS)
+@MainActor
+enum AudioImageExport {
+    /// Asks where to save, then writes a PNG. Returns false when the person cancels.
+    static func save(_ pixels: [UInt32], date: Date) throws -> Bool {
+        guard let image = AudioSession.cgImage(pixels) else { throw AudioEnvelope.Failure("Imagem inválida.") }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.canCreateDirectories = true
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let stamp = formatter.string(from: date)
+        panel.nameFieldStringValue = "ROMA-SSTV-\(stamp).png"
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+            throw AudioEnvelope.Failure("Não foi possível criar o arquivo.")
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { throw AudioEnvelope.Failure("Não foi possível salvar a imagem.") }
+        return true
     }
 }
 #endif

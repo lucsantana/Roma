@@ -242,4 +242,13 @@ extension View {
         return self
         #endif
     }
+
+    /// macOS sheets size to their content; give scrolling sheets a usable desktop size.
+    func romaSheetFrame(minHeight: CGFloat = 560) -> some View {
+        #if os(macOS)
+        return frame(minWidth: 460, idealWidth: 540, minHeight: minHeight, idealHeight: 680)
+        #else
+        return self
+        #endif
+    }
 }
