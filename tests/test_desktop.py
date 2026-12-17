@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import json
 from pathlib import Path
 import plistlib
+import subprocess
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,6 +32,45 @@ class DesktopTests(unittest.TestCase):
             for api in ("NSSavePanel", "connectSerial", "sideRail"):
                 if api in text:
                     self.assertIn("#if os(macOS)", text, f"{name} uses {api}")
+
+    def test_ci_builds_windows_and_linux_installers(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        for needle in ("windows-latest", "packageMsi", "roma-windows-debug", "packageDeb", "roma-linux-debug",
+                       "python scripts/prepare.py desktop"):
+            self.assertIn(needle, workflow)
+
+    def test_desktop_core_is_unchanged_bitchat_source(self):
+        desktop = ROOT / ".build/desktop"
+        self.assertTrue(desktop.exists(), "Prepare desktop before running tests")
+        manifest = json.loads((desktop / "roma-build.json").read_text())
+        self.assertEqual(manifest["upstream"], json.loads((ROOT / "upstream.lock.json").read_text())["android"])
+        cache = ROOT / ".upstream" / manifest["upstream"]["cache"]
+        revision = manifest["upstream"]["revision"]
+        core = desktop / "bitchat-core/src/main/java"
+        files = sorted(core.rglob("*.kt")) + sorted(core.rglob("*.java"))
+        self.assertGreater(len(files), 40)
+        for path in files:
+            upstream = subprocess.check_output(
+                ["git", "show", f"{revision}:app/src/main/java/{path.relative_to(core).as_posix()}"], cwd=cache)
+            self.assertEqual(path.read_bytes(), upstream, path.name)
+            self.assertNotRegex(path.read_text(encoding="utf-8"), r"(?m)^import (android\.(content|bluetooth)|androidx\.)")
+
+    def test_desktop_uses_shared_palette_icons_and_strings(self):
+        generated = ROOT / ".build/desktop/app/src/main/kotlin/org/roma/desktop/generated"
+        palette = json.loads((ROOT / "design/palette.json").read_text())
+        kotlin = (generated / "RomaPalette.kt").read_text(encoding="utf-8")
+        for mode in ("light", "dark"):
+            for role, value in palette[mode].items():
+                self.assertIn(f"{role} = Color(0xFF{value[1:]})", kotlin)
+        icons = (generated / "RomaIcons.kt").read_text(encoding="utf-8")
+        for svg in (ROOT / "design/icons/svg").glob("*.svg"):
+            self.assertIn(f'glyph("{svg.stem}"', icons)
+        strings = (generated / "RomaStrings.kt").read_text(encoding="utf-8")
+        self.assertIn('"roma_tab_settings" to "Ajustes"', strings)
+
+    def test_desktop_settings_warn_that_tor_is_off(self):
+        text = (ROOT / "apps/desktop/app/src/main/kotlin/org/roma/desktop/RomaStrings.kt").read_text(encoding="utf-8")
+        self.assertIn("Tor indisponível no computador", text)
 
 
 if __name__ == "__main__":

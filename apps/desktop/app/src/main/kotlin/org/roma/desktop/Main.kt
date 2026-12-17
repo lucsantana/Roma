@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package org.roma.desktop
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
+import java.awt.Dimension
+import javax.imageio.ImageIO
+
+private val appIcon by lazy {
+    RomaSection::class.java.getResourceAsStream("/roma.png")?.use { BitmapPainter(ImageIO.read(it).toComposeImageBitmap()) }
+}
+
+fun main() = application {
+    var section by remember { mutableStateOf(RomaSection.CHATS) }
+    Window(
+        onCloseRequest = ::exitApplication,
+        title = "ROMA",
+        icon = appIcon,
+        state = rememberWindowState(size = DpSize(1100.dp, 720.dp)),
+        onPreviewKeyEvent = { event ->
+            val digit = event.key.keyCode.toInt() - java.awt.event.KeyEvent.VK_0
+            val target = if (event.type == KeyEventType.KeyDown && event.isCtrlPressed) RomaSection.forShortcut(digit) else null
+            if (target != null) section = target
+            target != null
+        },
+    ) {
+        window.minimumSize = Dimension(760, 520)
+        RomaTheme { RomaRoot(section) { section = it } }
+    }
+}

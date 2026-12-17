@@ -1,6 +1,6 @@
 # Desktop apps
 
-Status: phase 1 (macOS) in progress. Windows and Linux are planned, not implemented.
+Status: macOS in progress. Windows and Linux: phase 0 (foundation) in progress; no messaging, radio or audio yet.
 
 ## Decision (2026-12-17)
 
@@ -11,12 +11,35 @@ Roma will have the complete app (Conversas, Canais, Rádio, Áudio, Ajustes) on 
 
 Alternatives considered: Compose Desktop on all three (loses the ready macOS Bitchat), Flutter or Tauri/Electron (rewrites everything, including the Bitchat protocol), and one native app per OS (highest maintenance).
 
-## Phases
+## Windows and Linux plan (approved 2026-12-17)
 
-1. **macOS.** Build the macOS target in CI, adapt Áudio (desktop sleep prevention, image import from files, PNG export) and add Meshtastic over USB serial. Desktop navigation uses a WhatsApp Desktop-style side rail.
-2. **Windows and Linux base.** Compose Desktop shell with Rádio (Meshtastic over USB serial and TCP), Áudio (shared C++ core) and Ajustes.
-3. **Conversas and Canais over the internet.** Nostr and location channels, porting the Bitchat core (Noise, packets, Nostr) to the JVM.
-4. **Bluetooth mesh.** Linux first (BlueZ supports the peripheral role), Windows last (requires WinRT GATT server and advertising code; no mature Kotlin or Rust library covers it). Highest risk; needs physical testing with real adapters.
+Decisions: Windows 10 and 11 (x64), unsigned installer for now, direct download only (no Microsoft Store), Linux built alongside Windows in every phase, and no Tor in the first desktop version ([#24](https://github.com/lucsantana/Roma/issues/24) tracks it).
+
+| Phase | Delivers |
+|---|---|
+| 0. Foundation | `apps/desktop` Compose Desktop project, JVM Bitchat core extracted by `prepare.py`, CI building an MSI and a .deb |
+| 1. Shell, Ajustes, Áudio | Full side rail, centralized Ajustes, Áudio on the shared C++ core with device choice |
+| 2. Rádio | Meshtastic over USB serial (COM ports, `/dev/ttyUSB*`, `/dev/ttyACM*`) and TCP |
+| 3. Conversas and Canais over the internet | Identity, Noise, Nostr, `#mesh`, location channels and DMs on the JVM |
+| 4. Bluetooth mesh | WinRT central and peripheral (GATT server) through JNI; BlueZ on Linux. Depends on adapter support for the peripheral role |
+| 5. Installer and release | Installer polish, upgrade path, release workflow |
+
+## Windows and Linux (phase 0)
+
+Build: `python3 scripts/prepare.py desktop`, then `./gradlew test :app:run` (or `:app:packageMsi` / `:app:packageDeb`) in `.build/desktop`.
+
+- **Modules:** `:app` (Compose Desktop UI), `:bitchat-core` and `:android-shims`.
+- **Bitchat core:** `prepare.py` copies the pinned Bitchat Android `protocol`, `noise` (with the bundled Noise Java library), `model`, `sync` and a few `util` files byte-for-byte. Files that need Android services (`NoiseEncryptionService`, `FileSharingManager`, `GossipSyncManager`) stay out until they are ported. `:android-shims` supplies `android.util.Log`, `android.os.Parcelable` and `@Parcelize`, so upstream files need no edits. Preparation fails if an extracted file starts importing Android services.
+- **Tests:** the upstream Noise test vectors, Noise session, identity announcement, peer state and GCS filter tests run unchanged on the desktop JVM, plus a wire-format round trip.
+- **Shared design:** the palette (`design/palette.json`), the Phosphor icons (`design/icons/svg`) and the Roma strings (Android `roma.xml`, English and Portuguese) are generated into Kotlin at preparation time, so desktop shows the same colors, glyphs and words as the phones and the Mac. The app icon comes from the Apple app icon with rounded corners.
+- **Navigation:** the same left rail as the Mac, Ajustes at the bottom, `Ctrl+1`–`Ctrl+5` switch sections. Sections not built yet say which phase brings them. Ajustes warns that Tor is not available on desktop.
+- **CI:** job `Desktop Windows build` (`windows-latest`) uploads `roma-windows-debug` (unsigned per-user MSI, no administrator prompt); `Desktop Linux build` uploads `roma-linux-debug` (.deb). Windows SmartScreen warns about the unsigned installer: *More info › Run anyway*.
+
+### Windows phase 0 acceptance (pending)
+
+- [ ] The MSI from CI installs on Windows 10 without administrator rights and opens ROMA from the Start menu.
+- [ ] Rail, icons and colors match the Mac in light and dark mode; `Ctrl+1`–`Ctrl+5` work.
+- [ ] Uninstall from *Settings › Apps* removes it.
 
 ## macOS (phase 1)
 
