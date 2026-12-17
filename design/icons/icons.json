@@ -7,6 +7,7 @@
     "channels_selected": "fill/hash-fill",
     "radio": "regular/cell-tower",
     "radio_selected": "fill/cell-tower-fill",
+    "audio_selected": "bold/waveform-bold",
     "settings": "regular/gear-six",
     "settings_selected": "fill/gear-six-fill",
     "new_chat": "regular/chat-circle-text",

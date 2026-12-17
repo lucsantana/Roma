@@ -38,6 +38,7 @@
 "roma_tab_chats" = "Conversas";
 "roma_tab_channels" = "Canais";
 "roma_tab_radio" = "Rádio";
+"roma_tab_audio" = "Áudio";
 "roma_tab_settings" = "Ajustes";
 "roma_filter_bluetooth" = "Bluetooth";
 "roma_filter_lora" = "LoRa";
@@ -51,8 +52,6 @@
 "roma_channels_lora" = "Rádio LoRa · Meshtastic";
 "roma_channels_lora_empty" = "Conecte um rádio para ver os canais LoRa.";
 "roma_channel_lora_index" = "Canal %d";
-"roma_radio_lora" = "LoRa";
-"roma_radio_audio" = "Áudio";
 "roma_settings_profile_hint" = "Apelido visível para quem está por perto";
 "roma_settings_nickname" = "Apelido";
 "roma_settings_my_code" = "Meu código de verificação";

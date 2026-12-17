@@ -55,10 +55,10 @@ enum class RomaTab(val title: Int, val icon: Int, val selectedIcon: Int) {
     CHATS(R.string.roma_tab_chats, R.drawable.roma_ic_chats, R.drawable.roma_ic_chats_selected),
     CHANNELS(R.string.roma_tab_channels, R.drawable.roma_ic_channels, R.drawable.roma_ic_channels_selected),
     RADIO(R.string.roma_tab_radio, R.drawable.roma_ic_radio, R.drawable.roma_ic_radio_selected),
+    AUDIO(R.string.roma_tab_audio, R.drawable.roma_ic_audio, R.drawable.roma_ic_audio_selected),
     SETTINGS(R.string.roma_tab_settings, R.drawable.roma_ic_settings, R.drawable.roma_ic_settings_selected),
 }
 
-enum class RomaRadioMode { LORA, AUDIO }
 private enum class RomaInboxFilter { ALL, UNREAD, BLUETOOTH, LORA }
 
 private data class RomaInboxEntry(
@@ -74,7 +74,6 @@ fun RomaRoot(viewModel: ChatViewModel, content: @Composable () -> Unit) {
     val audio: AudioViewModel = viewModel()
     val context = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(RomaTab.CHATS) }
-    var radioMode by rememberSaveable { mutableStateOf(RomaRadioMode.LORA) }
     var workspace by rememberSaveable { mutableStateOf(false) }
     var returnToInbox by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -96,7 +95,7 @@ fun RomaRoot(viewModel: ChatViewModel, content: @Composable () -> Unit) {
         showPeople = false; returnToInbox = true; workspace = true
         viewModel.showPrivateChatSheet(id)
     }
-    fun openRadioThread(id: String) { radio.requestedThread = id; radioMode = RomaRadioMode.LORA; tab = RomaTab.RADIO }
+    fun openRadioThread(id: String) { radio.requestedThread = id; tab = RomaTab.RADIO }
     LaunchedEffect(activeSheet, selectedPeer) {
         if (activeSheet != null || selectedPeer != null) workspace = true
         else if (returnToInbox) { workspace = false; returnToInbox = false }
@@ -141,17 +140,17 @@ fun RomaRoot(viewModel: ChatViewModel, content: @Composable () -> Unit) {
                                     onMesh = { locations.select(ChannelID.Mesh); returnToInbox = false; workspace = true },
                                     onLocation = { showLocationChannels = true },
                                     onRadioChannel = { openRadioThread("c:$it") },
-                                    onOpenRadio = { radioMode = RomaRadioMode.LORA; tab = RomaTab.RADIO },
+                                    onOpenRadio = { tab = RomaTab.RADIO },
                                 )
                                 RomaTab.RADIO -> Column(Modifier.fillMaxSize()) {
                                     RomaLargeTitle(stringResource(R.string.roma_tab_radio))
-                                    RomaSegmented(listOf(RomaRadioMode.LORA to stringResource(R.string.roma_radio_lora), RomaRadioMode.AUDIO to stringResource(R.string.roma_radio_audio)),
-                                        radioMode, { radioMode = it }, enabled = !audio.busy, modifier = Modifier.padding(bottom = 8.dp))
-                                    Box(Modifier.weight(1f)) {
-                                        if (radioMode == RomaRadioMode.LORA) MeshtasticPane(radio) else AudioPane(audio)
-                                    }
+                                    Box(Modifier.weight(1f)) { MeshtasticPane(radio) }
                                 }
-                                RomaTab.SETTINGS -> RomaSettings(viewModel, radio, audio) { radioMode = RomaRadioMode.LORA; tab = RomaTab.RADIO }
+                                RomaTab.AUDIO -> Column(Modifier.fillMaxSize()) {
+                                    RomaLargeTitle(stringResource(R.string.roma_tab_audio))
+                                    Box(Modifier.weight(1f)) { AudioPane(audio) }
+                                }
+                                RomaTab.SETTINGS -> RomaSettings(viewModel, radio, audio) { tab = RomaTab.RADIO }
                             }
                         }
                         RomaTabBar(tab, unreadChats) { destination ->
@@ -219,7 +218,8 @@ private fun RomaTabBar(selected: RomaTab, unreadChats: Int, onSelect: (RomaTab) 
                                 style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = c.onAccent)
                         }
                     }
-                    Text(title, style = MaterialTheme.typography.labelMedium, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = if (on) c.accent else c.muted)
+                    Text(title, style = MaterialTheme.typography.labelMedium, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = if (on) c.accent else c.muted,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

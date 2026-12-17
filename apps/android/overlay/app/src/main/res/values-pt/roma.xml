@@ -38,6 +38,7 @@
     <string name="roma_tab_chats">Conversas</string>
     <string name="roma_tab_channels">Canais</string>
     <string name="roma_tab_radio">Rádio</string>
+    <string name="roma_tab_audio">Áudio</string>
     <string name="roma_tab_settings">Ajustes</string>
     <string name="roma_filter_bluetooth">Bluetooth</string>
     <string name="roma_filter_lora">LoRa</string>
@@ -51,8 +52,6 @@
     <string name="roma_channels_lora">Rádio LoRa · Meshtastic</string>
     <string name="roma_channels_lora_empty">Conecte um rádio para ver os canais LoRa.</string>
     <string name="roma_channel_lora_index">Canal %1$d</string>
-    <string name="roma_radio_lora">LoRa</string>
-    <string name="roma_radio_audio">Áudio</string>
     <string name="roma_settings_profile_hint">Apelido visível para quem está por perto</string>
     <string name="roma_settings_nickname">Apelido</string>
     <string name="roma_settings_my_code">Meu código de verificação</string>

@@ -5,17 +5,16 @@ import SwiftUI
 
 /// WhatsApp-style sections. Network labels stay on rows; tabs group tasks, not identities.
 enum RomaTab: String, CaseIterable {
-    case chats, channels, radio, settings
+    case chats, channels, radio, audio, settings
     var title: String { romaText("roma_tab_\(rawValue)") }
     var icon: RomaIcon {
-        switch self { case .chats: return .chats; case .channels: return .channels; case .radio: return .radio; case .settings: return .settings }
+        switch self { case .chats: return .chats; case .channels: return .channels; case .radio: return .radio; case .audio: return .audio; case .settings: return .settings }
     }
     var selectedIcon: RomaIcon {
-        switch self { case .chats: return .chats_selected; case .channels: return .channels_selected; case .radio: return .radio_selected; case .settings: return .settings_selected }
+        switch self { case .chats: return .chats_selected; case .channels: return .channels_selected; case .radio: return .radio_selected; case .audio: return .audio_selected; case .settings: return .settings_selected }
     }
 }
 
-enum RomaRadioMode: Hashable { case lora, audio }
 private enum RomaInboxFilter: Hashable { case all, unread, bluetooth, lora }
 
 private enum RomaInboxEntry: Identifiable {
@@ -99,7 +98,6 @@ struct RomaRootView<Content: View>: View {
     @AppStorage("romaDarkAppearance") private var darkAppearance = false
     @AppStorage("romaAppearanceMode") private var appearanceMode = ""
     @State private var tab = RomaTab.chats
-    @State private var radioMode = RomaRadioMode.lora
     @State private var workspace = false
     @State private var returnToInbox = false
     @State private var query = ""
@@ -154,8 +152,9 @@ struct RomaRootView<Content: View>: View {
                         case .chats: chatsView
                         case .channels: channelsView
                         case .radio: radioView
+                        case .audio: audioView
                         case .settings:
-                            RomaSettingsView(radio: radio, audio: audio) { tab = .radio; radioMode = .lora }
+                            RomaSettingsView(radio: radio, audio: audio) { tab = .radio }
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                     tabBar
@@ -217,6 +216,7 @@ struct RomaRootView<Content: View>: View {
                                 }
                             }
                         Text(destination.title).font(.caption.weight(on ? .bold : .medium))
+                            .lineLimit(1).minimumScaleFactor(0.8)
                     }
                     .foregroundStyle(on ? accent : muted)
                     .frame(maxWidth: .infinity).padding(.top, 8).padding(.bottom, 4).contentShape(Rectangle())
@@ -363,7 +363,7 @@ struct RomaRootView<Content: View>: View {
                         }
                     } else {
                         RomaRow(icon: .lora, title: romaText("roma_settings_radio_open"), subtitle: romaText("roma_channels_lora_empty"), chevron: true, action: {
-                            tab = .radio; radioMode = .lora
+                            tab = .radio
                         })
                     }
                 }
@@ -371,16 +371,19 @@ struct RomaRootView<Content: View>: View {
         }
     }
 
-    // MARK: Rádio
+    // MARK: Rádio (LoRa) e Áudio
 
     private var radioView: some View {
         VStack(spacing: 0) {
             RomaLargeTitle(title: romaText("roma_tab_radio"))
-            RomaSegmented(options: [(RomaRadioMode.lora, romaText("roma_radio_lora")), (.audio, romaText("roma_radio_audio"))],
-                          selection: $radioMode, disabled: audio.busy)
-                .padding(.bottom, 8)
-            if radioMode == .lora { MeshtasticPane(radio: radio) }
-            else { AudioPane(audio: audio) }
+            MeshtasticPane(radio: radio)
+        }
+    }
+
+    private var audioView: some View {
+        VStack(spacing: 0) {
+            RomaLargeTitle(title: romaText("roma_tab_audio"))
+            AudioPane(audio: audio)
         }
     }
 
@@ -418,7 +421,6 @@ struct RomaRootView<Content: View>: View {
 
     private func openRadioThread(_ id: String) {
         radio.requestedThread = id
-        radioMode = .lora
         tab = .radio
     }
 }

@@ -7,7 +7,7 @@ func romaText(_ key: String) -> String {
 
 /// Shared Phosphor glyphs; Android ships the same names as `R.drawable.roma_ic_*`.
 enum RomaIcon: String {
-    case chats, chats_selected, channels, channels_selected, radio, radio_selected, settings, settings_selected
+    case chats, chats_selected, channels, channels_selected, radio, radio_selected, audio_selected, settings, settings_selected
     case new_chat, search, close, clear, back, forward, bluetooth, lora, audio, lock, lock_open, microphone, stop, send
     case image, gallery, moon, sun, language, bell, verified, blocked, info, trash, qr, scan, key, sliders, location
     case people, user, copy, refresh, eye, eye_off, download, globe, warning, edit, plugs, check, checks

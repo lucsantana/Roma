@@ -1,6 +1,6 @@
 # Audio demonstration: SSTV and walkie-talkie text
 
-**Áudio / Audio**, inside the **Rádio / Radio** section, is a foreground, offline demonstration on Android and iOS. It is separate from BLE and Meshtastic. It generates real audio and decodes microphone/input audio; no server is used.
+**Áudio / Audio**, its own tab in the bottom bar, is a foreground, offline demonstration on Android and iOS. It is separate from BLE and Meshtastic. It generates real audio and decodes microphone/input audio; no server is used.
 
 ## Available modes
 
