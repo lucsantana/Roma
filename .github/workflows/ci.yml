@@ -93,7 +93,7 @@ jobs:
           -derivedDataPath .build/macos-derived
           CODE_SIGNING_ALLOWED=NO build
       - name: Package unsigned app
-        run: ditto -c -k --keepParent .build/macos-derived/Build/Products/Debug/bitchat.app roma-macos-debug.zip
+        run: ditto -c -k --keepParent .build/macos-derived/Build/Products/Debug/ROMA.app roma-macos-debug.zip
       - uses: actions/upload-artifact@v4
         with:
           name: roma-macos-debug
