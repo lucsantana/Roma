@@ -27,6 +27,7 @@ final class AudioSession: ObservableObject {
     @Published var draft = ""
     @Published var vox = false
     @Published private(set) var busy = false
+    @Published private(set) var listening = false
     @Published private(set) var status = "Pronto"
     @Published var error: String?
     @Published private(set) var progress: Float = 0
@@ -155,11 +156,13 @@ final class AudioSession: ObservableObject {
     }
     func markRead(_ kind: String?) {
         visibleKind = kind
-        for index in messages.indices where messages[index].kind == kind && messages[index].unread {
+        for index in messages.indices where isVisible(messages[index].kind) && messages[index].unread {
             messages[index].unread = false
             let entry = messages[index]; stored { try $0.save(entry, epoch: $1) }
         }
     }
+    /// "text" is the unified conversation: encrypted and open messages are shown together.
+    private func isVisible(_ kind: String) -> Bool { visibleKind == kind || (visibleKind == "text" && kind != "photo") }
     private func append(_ entry: AudioEntry, pixels: [UInt32]? = nil) {
         if entry.text == nil { gallery.insert(entry, at: 0) }
         else { messages.append(entry) }
@@ -343,7 +346,7 @@ final class AudioSession: ObservableObject {
                                     self.seen.append(token); if self.seen.count > 256 { self.seen.removeFirst() }
                                 }
                                 let kind = frame.encrypted ? "secure" : "open"
-                                self.append(AudioEntry(outgoing: false, encrypted: frame.encrypted, text: frame.text, state: "Recebida", unread: self.visibleKind != kind))
+                                self.append(AudioEntry(outgoing: false, encrypted: frame.encrypted, text: frame.text, state: "Recebida", unread: !self.isVisible(kind)))
                                 self.error = nil
                             } catch { self.error = "Pacote criptografado rejeitado. Verifique a chave compartilhada." }
                         }
@@ -351,7 +354,7 @@ final class AudioSession: ObservableObject {
                 }
             }
             tapped = true
-            try engine.start(); busy = true; awake(true); error = nil
+            try engine.start(); busy = true; listening = true; awake(true); error = nil
             idleDeadline = AudioIdleDeadline(now: clock())
             meter = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
                 Task { @MainActor in
@@ -385,7 +388,7 @@ final class AudioSession: ObservableObject {
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         #endif
-        busy = false; status = "Pronto"; progress = 0
+        busy = false; listening = false; status = "Pronto"; progress = 0
     }
     private func resetMemory() {
         sharedKey = ""; draft = ""; messages = []; gallery = []; receivedImage = nil; receivedComplete = false; photo = Self.testImage(); seen = []; loadingPages = []; vox = false

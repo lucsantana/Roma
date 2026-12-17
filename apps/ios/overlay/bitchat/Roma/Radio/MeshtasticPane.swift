@@ -9,96 +9,168 @@ struct MeshtasticPane: View {
     @State private var channel: UInt32 = 0
     @Environment(\.colorScheme) private var scheme
 
+    private var connecting: Bool { radio.ready || radio.state == "Conectando" || radio.state == "Carregando configuração" }
+
     var body: some View {
-        VStack(spacing: 12) {
-            HStack {
-                VStack(alignment: .leading) {
-                    Text(radio.radioName).font(.headline)
-                    Text(radio.state).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if radio.ready || radio.state == "Conectando" || radio.state == "Carregando configuração" {
-                    Button("Desconectar") { radio.disconnect(); selected = nil }
-                } else { Button(radio.scanning ? "Buscando…" : "Buscar rádio") { selected = nil; draft = ""; radio.scan() }.disabled(radio.scanning) }
-            }.padding(.horizontal, 20)
-            if let error = radio.error { Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal, 20).accessibilityLabel("Erro: \(error)") }
-            if let selected {
-                HStack {
-                    Button { self.selected = nil } label: { Label("Conversas", systemImage: "chevron.left") }
-                    Spacer(); Text(radio.title(selected)).font(.headline).lineLimit(1)
-                }.padding(.horizontal, 20)
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 10) {
-                            ForEach(radio.messages.filter { $0.thread == selected }) { message in
-                                HStack {
-                                    if message.outgoing { Spacer(minLength: 40) }
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        Text(message.text).textSelection(.enabled)
-                                        Text(message.date, style: .time).font(.caption2).foregroundStyle(.secondary)
-                                        Text(message.status).font(.caption2).foregroundStyle(.secondary)
-                                    }.padding(12).background(message.outgoing ? RomaPalette.outgoing(scheme) : RomaPalette.surface(scheme), in: RoundedRectangle(cornerRadius: 16))
-                                    if !message.outgoing { Spacer(minLength: 40) }
-                                }.id(message.id)
-                            }
-                        }.padding(.horizontal, 20)
-                    }.onAppear {
-                        if let last = radio.messages.last(where: { $0.thread == selected }) { proxy.scrollTo(last.id, anchor: .bottom) }
-                    }.onChange(of: radio.messages.last?.id) { _ in
-                        radio.markRead(selected)
-                        if let last = radio.messages.last(where: { $0.thread == selected }) { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
-                    }
-                }
-                HStack {
-                    TextField("Mensagem (até 200 bytes)", text: $draft, axis: .vertical).lineLimit(1...4)
-                    Button {
-                        radio.send(draft, thread: selected, channel: selected.hasPrefix("c:") ? (UInt32(selected.dropFirst(2)) ?? channel) : channel)
-                        if radio.error == nil { draft = "" }
-                    } label: { Image(systemName: "paperplane.fill").frame(width: 44, height: 44) }
-                        .accessibilityLabel("Enviar por Meshtastic")
-                        .disabled(!radio.ready || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.utf8.count > 200)
-                }.padding(12).background(RomaPalette.surface(scheme), in: RoundedRectangle(cornerRadius: 22)).padding(.horizontal, 16)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        if !radio.radios.isEmpty {
-                            Text("Rádios Bluetooth").font(.headline)
-                            ForEach(radio.radios, id: \.identifier) { device in
-                                Button { radio.connect(device) } label: { Label(device.name ?? "Meshtastic", systemImage: "radio").frame(maxWidth: .infinity, alignment: .leading).padding(12) }
-                            }
-                        }
-                        if radio.ready {
-                            Text(radio.radioSettings).font(.caption).foregroundStyle(.secondary)
-                            Picker("Canal para mensagens individuais", selection: $channel) {
-                                ForEach(radio.channels.keys.sorted(), id: \.self) { id in Text(radio.channels[id] ?? "Canal \(id)").tag(id) }
-                            }.onAppear { channel = radio.channels.keys.sorted().first ?? 0 }
-                            Text("Canais").font(.headline)
-                            ForEach(radio.channels.keys.sorted(), id: \.self) { id in
-                                Button { open("c:\(id)") } label: { Label(radio.channels[id] ?? "Canal \(id)", systemImage: "number").padding(.vertical, 8) }
-                            }
-                            Text("Nós da rede").font(.headline)
-                            ForEach(radio.nodes) { node in
-                                Button { open("n:\(node.id)") } label: { Label(node.name, systemImage: "person.crop.circle").padding(.vertical, 8) }
-                            }
-                        }
-                        if !radio.threads.isEmpty {
-                            Text("Conversas Meshtastic").font(.headline)
-                            ForEach(radio.threads) { thread in
-                                Button { open(thread.id) } label: {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        HStack { Text(thread.name).fontWeight(thread.unread ? .bold : .semibold); Spacer(); Text("Meshtastic").font(.caption) }
-                                        Text(thread.last.text).font(.subheadline).lineLimit(1).foregroundStyle(.secondary)
-                                    }.padding(.vertical, 8)
-                                }.buttonStyle(.plain)
-                            }
-                        }
-                        Text("Conecte um rádio com firmware Meshtastic e aceite o pareamento Bluetooth se solicitado. Para conversar por LoRa, os rádios precisam de configurações compatíveis e antenas adequadas.").font(.footnote).foregroundStyle(.secondary)
-                        Text("Mensagens individuais exigem PKI Meshtastic; se faltarem chaves, o envio falha. Canais usam a proteção configurada no rádio. Envio ao rádio, ACK da rede e leitura são estados diferentes. Esta integração não faz ponte automática com o Bitchat.").font(.footnote).foregroundStyle(.secondary)
-                    }.padding(20)
+        VStack(spacing: 10) {
+            if let selected { thread(selected) } else { overview }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity).padding(.bottom, 8)
+        .onAppear { if let thread = radio.requestedThread { open(thread); radio.requestedThread = nil } }
+        .onChange(of: radio.requestedThread) { thread in if let thread { open(thread); radio.requestedThread = nil } }
+    }
+
+    private var statusCard: some View {
+        HStack(spacing: 14) {
+            RomaGlyph(.lora, size: 24).foregroundStyle(RomaPalette.accent(scheme))
+                .frame(width: 48, height: 48).background(RomaPalette.outgoing(scheme), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(radio.radioName).font(.headline).lineLimit(1)
+                HStack(spacing: 6) {
+                    Circle().fill(radio.ready ? RomaPalette.status(scheme) : RomaPalette.muted(scheme)).frame(width: 8, height: 8)
+                    Text(radio.state).font(.footnote).foregroundStyle(radio.ready ? RomaPalette.status(scheme) : RomaPalette.muted(scheme))
                 }
             }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(.bottom, 8)
-            .onAppear { if let thread = radio.requestedThread { open(thread); radio.requestedThread = nil } }
+            Spacer(minLength: 8)
+            if connecting {
+                Button("Desconectar") { radio.disconnect(); selected = nil }.font(.subheadline.weight(.semibold))
+            } else {
+                Button(radio.scanning ? "Buscando…" : "Buscar rádio") { selected = nil; draft = ""; radio.scan() }
+                    .font(.subheadline.weight(.semibold)).disabled(radio.scanning)
+            }
+        }
+        .padding(16)
+        .background(RomaPalette.surface(scheme), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(.horizontal, 16)
     }
+
+    private var overview: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                statusCard
+                if let error = radio.error {
+                    Text(error).font(.footnote).foregroundStyle(RomaPalette.accent(scheme)).padding(.horizontal, 20).padding(.top, 8)
+                        .accessibilityLabel("Erro: \(error)")
+                }
+                if !radio.radios.isEmpty {
+                    RomaSectionHeader(title: "Rádios encontrados")
+                    RomaCard {
+                        ForEach(radio.radios, id: \.identifier) { device in
+                            RomaRow(icon: .lora, title: device.name ?? "Meshtastic", subtitle: "Toque para conectar", chevron: true, action: { radio.connect(device) })
+                        }
+                    }
+                }
+                if !radio.threads.isEmpty {
+                    RomaSectionHeader(title: "Conversas no rádio")
+                    RomaCard {
+                        ForEach(radio.threads) { item in
+                            Button { open(item.id) } label: {
+                                HStack(spacing: 14) {
+                                    RomaAvatar(name: item.name, size: 44, muted: true)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(item.name).font(.body.weight(item.unread ? .bold : .semibold)).lineLimit(1)
+                                        Text(item.last.text).font(.subheadline).foregroundStyle(RomaPalette.muted(scheme)).lineLimit(1)
+                                    }
+                                    Spacer(minLength: 8)
+                                    VStack(alignment: .trailing, spacing: 6) {
+                                        Text(item.last.date.formatted(date: .omitted, time: .shortened)).font(.caption)
+                                            .foregroundStyle(item.unread ? RomaPalette.accent(scheme) : RomaPalette.muted(scheme))
+                                        if item.unread { Circle().fill(RomaPalette.accent(scheme)).frame(width: 10, height: 10) }
+                                    }
+                                }.padding(.horizontal, 16).padding(.vertical, 10).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
+                if radio.ready {
+                    RomaSectionHeader(title: "Canais")
+                    RomaCard {
+                        ForEach(radio.channels.keys.sorted(), id: \.self) { id in
+                            RomaRow(icon: .channels, title: radio.channels[id] ?? "Canal \(id)", chevron: true, action: { open("c:\(id)") })
+                        }
+                    }
+                    RomaSectionHeader(title: "Nós da rede")
+                    RomaCard {
+                        ForEach(radio.nodes) { node in
+                            RomaRow(icon: .user, title: node.name, chevron: true, action: { open("n:\(node.id)") })
+                        }
+                    }
+                    RomaSectionHeader(title: "Canal para mensagens individuais")
+                    Picker("Canal para mensagens individuais", selection: $channel) {
+                        ForEach(radio.channels.keys.sorted(), id: \.self) { id in Text(radio.channels[id] ?? "Canal \(id)").tag(id) }
+                    }
+                    .pickerStyle(.menu).padding(.horizontal, 20)
+                    .onAppear { channel = radio.channels.keys.sorted().first ?? 0 }
+                    Text(radio.radioSettings).font(.footnote).foregroundStyle(RomaPalette.muted(scheme)).padding(.horizontal, 20).padding(.top, 4)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Conecte um rádio com firmware Meshtastic e aceite o pareamento Bluetooth se solicitado. Para conversar por LoRa, os rádios precisam de configurações compatíveis e antenas adequadas.")
+                    Text("Mensagens individuais exigem PKI Meshtastic; se faltarem chaves, o envio falha. Canais usam a proteção configurada no rádio. Envio ao rádio, ACK da rede e leitura são estados diferentes. Esta integração não faz ponte automática com o Bitchat.")
+                }
+                .font(.footnote).foregroundStyle(RomaPalette.muted(scheme)).padding(20)
+            }
+        }
+    }
+
+    private func thread(_ selected: String) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Button { self.selected = nil } label: {
+                    HStack(spacing: 2) { RomaGlyph(.back, size: 20); Text("Rádio") }.frame(minHeight: 44)
+                }
+                Spacer()
+                Text(radio.title(selected)).font(.headline).lineLimit(1)
+                Spacer()
+                Color.clear.frame(width: 60, height: 1)
+            }.padding(.horizontal, 12)
+            if let error = radio.error { Text(error).font(.footnote).foregroundStyle(RomaPalette.accent(scheme)).padding(.horizontal, 20) }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(radio.messages.filter { $0.thread == selected }) { message in
+                            HStack {
+                                if message.outgoing { Spacer(minLength: 48) }
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(message.text).textSelection(.enabled)
+                                    Text("\(message.date.formatted(date: .omitted, time: .shortened)) · \(message.status)")
+                                        .font(.caption2).foregroundStyle(RomaPalette.muted(scheme))
+                                }
+                                .padding(.horizontal, 12).padding(.vertical, 9)
+                                .background(message.outgoing ? RomaPalette.outgoing(scheme) : RomaPalette.surface(scheme), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .accessibilityElement(children: .combine)
+                                if !message.outgoing { Spacer(minLength: 48) }
+                            }.id(message.id)
+                        }
+                    }.padding(.horizontal, 16).padding(.vertical, 12)
+                }.onAppear {
+                    if let last = radio.messages.last(where: { $0.thread == selected }) { proxy.scrollTo(last.id, anchor: .bottom) }
+                }.onChange(of: radio.messages.last?.id) { _ in
+                    radio.markRead(selected)
+                    if let last = radio.messages.last(where: { $0.thread == selected }) { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
+                }
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                HStack(alignment: .bottom) {
+                    TextField("Mensagem por LoRa", text: $draft, axis: .vertical).lineLimit(1...4).padding(.vertical, 11)
+                    Text("\(draft.utf8.count)/200").font(.caption.monospacedDigit())
+                        .foregroundStyle(draft.utf8.count > 200 ? RomaPalette.accent(scheme) : RomaPalette.muted(scheme)).padding(.bottom, 13)
+                }
+                .padding(.horizontal, 14)
+                .background(RomaPalette.surface(scheme), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(RomaPalette.divider(scheme)))
+                let disabled = !radio.ready || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.utf8.count > 200
+                Button {
+                    radio.send(draft, thread: selected, channel: selected.hasPrefix("c:") ? (UInt32(selected.dropFirst(2)) ?? channel) : channel)
+                    if radio.error == nil { draft = "" }
+                } label: {
+                    RomaGlyph(.send).foregroundStyle(RomaPalette.onAccent(scheme)).frame(width: 44, height: 44)
+                        .background(RomaPalette.accent(scheme), in: Circle())
+                }
+                .disabled(disabled).opacity(disabled ? 0.45 : 1)
+                .accessibilityLabel("Enviar por Meshtastic")
+            }.padding(.horizontal, 12).padding(.vertical, 8)
+        }
+    }
+
     private func open(_ thread: String) { selected = thread; draft = ""; radio.markRead(thread) }
 }

@@ -4,10 +4,14 @@ The main **ROMA** section is a unified inbox. It aggregates existing private con
 
 ## Navigation
 
-- **ROMA:** conversation list, latest-message previews, unread indicators, name/message search and an unread filter. New conversation opens the nearby-person picker.
-- **Bitchat:** the same existing Bitchat conversations, plus access to native channels, settings, verification and messaging features through the original workspace.
-- **Meshtastic:** Bluetooth radio selection, configuration download, existing channels/nodes and native text conversations. See the [radio integration and physical test plan](meshtastic.md).
-- **Audio / Áudio:** separate foreground demonstration of SSTV Robot 36 image transmission/reception and Rattlegram text, with optional shared-key encryption for text. See [audio modes and the physical test plan](audio.md).
+A bottom bar, as in WhatsApp, has four sections on both platforms. A conversation opens full screen and hides the bar; back returns to the section it came from.
+
+- **Conversas / Chats:** one inbox for Bitchat (Bluetooth) and Meshtastic (LoRa) conversations, newest first, with search, filter chips (All, Unread, Bluetooth, LoRa), a "People nearby" shortcut and a floating new-conversation button. Each row carries a network tag. The tab shows the unread count.
+- **Canais / Channels:** open channels: Bitchat `#mesh`, location channels (opens the native channel picker) and, while a radio is connected, its Meshtastic channels.
+- **Rádio / Radio:** a LoRa | Áudio switch. LoRa holds the Meshtastic connection, radio conversations, channels and nodes. Áudio is described in [audio](audio.md): one conversation with an encryption lock in the composer, a large listen button that also stops transmission, and SSTV images with a gallery.
+- **Ajustes / Settings:** every setting in one place: nickname and verification code, appearance (automatic/light/dark), language, notification previews (iOS), Bluetooth and internet (mesh bridge, Tor, live voice, relays and location notes on iOS; background service, Tor, live voice and proof of work on Android), LoRa radio, audio key/VOX/storage, people verification, the original about/legend sheet for remaining advanced options, and the panic erase.
+
+Settings bind to the same stores as the original Bitchat sheet, so values set in either place stay in sync. Audio settings are also reachable from the sliders button in the Audio pane.
 
 The ROMA inbox aggregates the existing Bitchat conversations and the most recently used Meshtastic radio archive. Bitchat and Meshtastic remain distinct network identities. New network adapters must supply an explicit source label before their conversations can be aggregated. Do not infer network, identity verification or Roma membership from a nickname.
 
@@ -35,7 +39,9 @@ The updated iOS and Android apps were installed as upgrades. An additional iOS i
 - Search by name and preview; clear search; combine search with unread filtering.
 - Open a nearby contact, send and receive individual text, close the conversation and return to the inbox.
 - Verify an incoming notification can open the intended conversation.
-- Switch between the three network sections and the Audio tab, then return to a conversation. Verify microphone/playback stop when leaving Audio.
+- Switch between Conversas, Canais, Rádio and Ajustes, open a conversation from each place that offers one and return. Verify microphone/playback stop when leaving Rádio › Áudio.
+- In Ajustes, change appearance, language, nickname, Tor and the audio key; confirm the original Bitchat sheet shows the same values.
+- Compare icons on both phones: they should be the same glyphs.
 - Open native Bitchat channels/settings and confirm their functions remain reachable.
 - Check Portuguese/English, light/dark, larger text, keyboard and safe-area layout.
 - Verify Meshtastic only unlocks sending after configuration completes and distinguishes Bluetooth writes from routing acknowledgements.

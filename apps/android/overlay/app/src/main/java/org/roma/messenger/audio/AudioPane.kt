@@ -13,19 +13,33 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -33,43 +47,47 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.bitchat.android.ui.ScannerView
+import com.bitchat.android.R
 import com.bitchat.android.ui.QRCodeImage
+import com.bitchat.android.ui.ScannerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.roma.messenger.LocalRomaColors
+import org.roma.messenger.RomaCard
+import org.roma.messenger.RomaChip
+import org.roma.messenger.RomaGlyph
+import org.roma.messenger.RomaIconTile
+import org.roma.messenger.RomaLargeTitle
+import org.roma.messenger.RomaPrimaryButton
+import org.roma.messenger.RomaRow
+import org.roma.messenger.RomaRowDivider
+import org.roma.messenger.RomaSecondaryButton
+import org.roma.messenger.RomaSectionHeader
+import org.roma.messenger.RomaToggleRow
+import java.security.MessageDigest
 import java.text.DateFormat
 import java.util.Date
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Audio workspace: one conversation with an encryption lock in the composer, one big listen button,
+ * and SSTV images with their gallery. Key, VOX and storage live in Settings › Audio.
+ */
 @Composable
 fun AudioPane(model: AudioViewModel = viewModel()) {
+    val c = LocalRomaColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val owner = LocalLifecycleOwner.current
     val view = LocalView.current
-    var tab by remember { mutableIntStateOf(0) }
     var permissionPending by remember { mutableStateOf(false) }
-    var showQR by remember { mutableStateOf(false) }
-    var scanner by remember { mutableStateOf(false) }
-    var cameraPending by remember { mutableStateOf(false) }
-    var proposedKey by remember { mutableStateOf<String?>(null) }
-    var keyInput by remember { mutableStateOf("") }
-    var revealKey by remember { mutableStateOf(false) }
-    var confirmClear by remember { mutableStateOf(false) }
     var selectedImage by remember { mutableStateOf<AudioEntry?>(null) }
+    var showSettings by remember { mutableStateOf(false) }
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         if (permissionPending) {
             permissionPending = false
             if (allowed && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) model.listen()
             else if (!allowed) model.error = "Autorize o microfone para receber por áudio."
-        }
-    }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if (cameraPending) {
-            cameraPending = false
-            if (allowed && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) scanner = true
-            else if (!allowed) model.error = "Autorize a câmera nas configurações ou cole a chave."
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -101,152 +119,323 @@ fun AudioPane(model: AudioViewModel = viewModel()) {
     }
     DisposableEffect(model, owner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) { showQR = false; scanner = false; revealKey = false; proposedKey = null; keyInput = "" }
-            if (event == Lifecycle.Event.ON_STOP) { permissionPending = false; cameraPending = false; model.stop() }
+            if (event == Lifecycle.Event.ON_STOP) { permissionPending = false; model.stop() }
         }
         owner.lifecycle.addObserver(observer)
-        onDispose { permissionPending = false; cameraPending = false; owner.lifecycle.removeObserver(observer); model.stop() }
+        onDispose { permissionPending = false; owner.lifecycle.removeObserver(observer); model.stop(); model.markRead(null) }
     }
-    LaunchedEffect(model.ready) {
-        if (!model.ready) { selectedImage=null; showQR=false; scanner=false; proposedKey=null; revealKey=false; keyInput="" }
-    }
-    LaunchedEffect(model.sstv, tab) {
-        showQR = false; revealKey = false; keyInput = ""; scanner = false
-        model.markRead(if (!model.sstv && tab < 2) if (tab == 0) "secure" else "open" else null)
-    }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(!model.sstv, { model.sstv=false; tab=0 }, label={Text("Rattlegram")}, enabled=!model.busy)
-            FilterChip(model.sstv, { model.sstv=true; tab=0 }, label={Text("SSTV")}, enabled=!model.busy)
-        }
-        val labels = if (model.sstv) listOf("Enviar / Receber", "Galeria", "Configurações") else listOf("Criptografadas", "Abertas", "Configurações")
-        PrimaryTabRow(selectedTabIndex=tab) {
-            labels.forEachIndexed { index, label ->
-                val count = if (!model.sstv && index < 2) model.messages.count { it.unread && it.encrypted == (index == 0) } else 0
-                Tab(selected=tab==index, onClick={tab=index}, text={Text(if(count>0) "$label ($count)" else label)})
+    LaunchedEffect(model.ready) { if (!model.ready) selectedImage = null }
+    LaunchedEffect(model.sstv) { selectedImage = null; model.markRead(if (model.sstv) null else "text") }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val unread = model.messages.count { it.text != null && it.unread }
+            RomaChip("Mensagens", !model.sstv, badge = if (model.sstv) unread else 0, enabled = !model.busy) { model.sstv = false }
+            RomaChip("Imagens SSTV", model.sstv, enabled = !model.busy) { model.sstv = true }
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = { showSettings = true }, enabled = !model.busy) {
+                RomaGlyph(R.drawable.roma_ic_sliders, tint = c.muted, description = "Ajustes de áudio")
             }
         }
-        if (!model.ready) Text("Arquivo indisponível ou carregando…", Modifier.padding(horizontal=20.dp), style=MaterialTheme.typography.bodySmall)
-        when {
-            tab == 2 -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal=20.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                if (!model.sstv) {
-                    Text("Chave compartilhada · AES-256-GCM", style=MaterialTheme.typography.titleMedium)
-                    Text("O QR contém a chave secreta. Compartilhe somente com pessoas de confiança.", style=MaterialTheme.typography.bodySmall)
-                    Row(verticalAlignment=Alignment.CenterVertically) {
-                        Text("Mostrar chave", Modifier.weight(1f))
-                        Switch(revealKey, {revealKey=it}, enabled=model.ready && !model.busy)
-                    }
-                    if (revealKey) Text(model.sharedKey, style=MaterialTheme.typography.bodySmall)
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        TextButton({
-                            val clip=ClipData.newPlainText("ROMA Audio key", model.sharedKey)
-                            if(Build.VERSION.SDK_INT>=33) clip.description.extras=android.os.PersistableBundle().apply {putBoolean("android.content.extra.IS_SENSITIVE",true)}
-                            (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
-                        }, enabled=model.ready && !model.busy) {Text("Copiar chave")}
-                        TextButton({showQR=!showQR}, enabled=model.ready && !model.busy) {Text(if(showQR) "Ocultar QR" else "Exibir QR")}
-                    }
-                    if (showQR) QRCodeImage(AudioPairing.PREFIX+model.sharedKey, 240.dp)
-                    OutlinedTextField(keyInput, {keyInput=it}, label={Text("Cole a chave Base64")}, visualTransformation=PasswordVisualTransformation(), enabled=model.ready && !model.busy, modifier=Modifier.fillMaxWidth())
-                    Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-                        TextButton({try {proposedKey=AudioPairing.key(keyInput)} catch(e:Exception){model.error=e.message}}, enabled=model.ready && !model.busy && keyInput.isNotBlank()) {Text("Usar chave")}
-                        TextButton({cameraPending=true; camera.launch(Manifest.permission.CAMERA)}, enabled=model.ready && !model.busy && !cameraPending) {Text("Ler QR")}
-                        TextButton({proposedKey=AudioEnvelope.newKey()}, enabled=model.ready && !model.busy) {Text("Gerar outra")}
-                    }
-                } else {
-                    Text("Robot 36 · 320 × 240 · aproximadamente 37 segundos", style=MaterialTheme.typography.titleMedium)
-                    Text("SSTV é transmitido sem criptografia.", color=MaterialTheme.colorScheme.error)
-                }
-                Row(verticalAlignment=Alignment.CenterVertically) {
-                    Text("Preparar VOX (+1 s)", Modifier.weight(1f))
-                    Switch(model.vox, {model.vox=it; model.saveSettings()}, enabled=model.ready && !model.busy)
-                }
-                Text("Áudio pela saída do sistema/USB. Segure o PTT antes de transmitir e solte ao terminar, ou configure VOX no rádio. Sem PTT USB automático. Use volume moderado, evitando distorção.", style=MaterialTheme.typography.bodySmall)
-                Text("Recepção: encerra após 60 segundos sem dados reconhecidos. A tela permanece acesa durante envio e recepção.", style=MaterialTheme.typography.bodySmall)
-                TextButton({confirmClear=true}, enabled=!model.busy) {Text("Apagar tudo de Áudio", color=MaterialTheme.colorScheme.error)}
-            }
-            model.sstv && tab == 1 -> LazyColumn(Modifier.weight(1f), contentPadding=PaddingValues(horizontal=20.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                if(model.gallery.isEmpty()) item {Text("As imagens recebidas completas e os envios concluídos aparecem aqui.")}
-                items(model.gallery, key={it.id}) { entry ->
-                    Card(onClick={selectedImage=entry}, modifier=Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(12.dp), verticalAlignment=Alignment.CenterVertically) {
-                            AudioGalleryThumbnail(model, entry, Modifier.size(130.dp,98.dp))
-                            Column(Modifier.padding(start=12.dp)) {
-                                Text(if(entry.outgoing) "Enviada" else "Recebida")
-                                Text(DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(entry.time)), style=MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                }
-                if("photo" in model.more) item {TextButton({model.loadMore("photo")}, enabled="photo" !in model.loadingPages) {Text("Carregar mais imagens")}}
-            }
-            model.sstv -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal=20.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                Text("Robot 36 · 320 × 240 · SEM CRIPTOGRAFIA", color=MaterialTheme.colorScheme.error, style=MaterialTheme.typography.labelLarge)
-                Image(model.photo.asImageBitmap(), "Imagem a transmitir", Modifier.fillMaxWidth().height(200.dp))
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton({picker.launch("image/*")}, enabled=!model.busy) {Text("Escolher foto")}
-                    TextButton({model.photo=AudioViewModel.testImage()}, enabled=!model.busy) {Text("Imagem de teste")}
-                }
-                model.receivedImage?.let {
-                    Text(if(model.receivedComplete) "Imagem recebida" else "Prévia da recepção — pode estar incompleta", style=MaterialTheme.typography.bodySmall)
-                    Image(it.asImageBitmap(), "Prévia SSTV recebida", Modifier.fillMaxWidth().height(200.dp))
-                }
-            }
-            else -> {
-                val kind=if(tab==0) "secure" else "open"
-                LazyColumn(Modifier.weight(1f), contentPadding=PaddingValues(horizontal=20.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                    if(tab==1) item {Text("Conversa aberta — qualquer receptor compatível pode ler.", color=MaterialTheme.colorScheme.error, style=MaterialTheme.typography.bodySmall)}
-                    if(kind in model.more) item {TextButton({model.loadMore(kind)}, enabled=kind !in model.loadingPages) {Text("Carregar mensagens anteriores")}}
-                    items(model.messages.filter {it.kind==kind}, key={it.id}) {entry ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement=if(entry.outgoing) Arrangement.End else Arrangement.Start) {
-                            Column(Modifier.widthIn(max=300.dp).background(if(entry.outgoing) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp)).padding(12.dp)) {
-                                Text(entry.text.orEmpty())
-                                Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(entry.time)), style=MaterialTheme.typography.labelSmall)
-                                Text(entry.state, style=MaterialTheme.typography.labelSmall)
-                                TextButton({model.delete(entry)}, enabled=entry.state!="Transmitindo") {Text("Excluir")}
-                            }
-                        }
-                    }
-                }
-                OutlinedTextField(model.draft,{model.draft=it},label={Text("Mensagem")},supportingText={Text("${model.draft.toByteArray(Charsets.UTF_8).size}/${if(tab==0)95 else 170} bytes")},modifier=Modifier.fillMaxWidth().padding(horizontal=20.dp),maxLines=4)
-            }
+        ListenCard(model) {
+            if (model.busy) model.stop() else { permissionPending = true; microphone.launch(Manifest.permission.RECORD_AUDIO) }
         }
-        Column(Modifier.padding(horizontal=20.dp).padding(bottom=8.dp), verticalArrangement=Arrangement.spacedBy(4.dp)) {
-            if(tab!=2 && !(model.sstv && tab==1)) Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                Button({model.encrypted=tab==0; model.send()}, enabled=model.ready && !model.busy && (model.sstv || model.draft.isNotEmpty())) {Text("Transmitir")}
-                OutlinedButton({permissionPending=true; microphone.launch(Manifest.permission.RECORD_AUDIO)}, enabled=model.ready && !model.busy && !permissionPending) {Text("Receber")}
+        model.error?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = c.accent) }
+        if (!model.ready) Text("Carregando histórico de áudio…", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = c.muted)
+        if (model.sstv) ImagesPane(model, onPick = { picker.launch("image/*") }, onOpen = { selectedImage = it })
+        else MessagesPane(model)
+    }
+    if (showSettings) Dialog(onDismissRequest = { showSettings = false }) {
+        Surface(shape = RoundedCornerShape(24.dp), color = c.background) {
+            Column(Modifier.heightIn(max = 640.dp)) {
+                Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { showSettings = false }) { Text("Concluir", color = c.accent, fontWeight = FontWeight.SemiBold) }
+                }
+                AudioSettings(model)
             }
-            if(model.busy) {
-                TextButton({model.stop()}) {Text("Parar")}
-                LinearProgressIndicator(progress={model.progress}, modifier=Modifier.fillMaxWidth())
-            }
-            Text(model.status,style=MaterialTheme.typography.labelLarge)
-            model.error?.let {Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}
         }
     }
-    if(scanner) Dialog(onDismissRequest={scanner=false}) {
-        Surface(shape=RoundedCornerShape(16.dp)) {
-            Column(Modifier.padding(16.dp)) {
-                Text("Ler chave ROMA")
-                Box(Modifier.fillMaxWidth().height(320.dp)) {
-                    ScannerView(onScan={value ->
+    selectedImage?.let { entry -> AudioGalleryDetail(model, entry) { selectedImage = null } }
+}
+
+@Composable
+private fun ListenCard(model: AudioViewModel, onPrimary: () -> Unit) {
+    val c = LocalRomaColors.current
+    val label = if (model.busy) "Parar" else if (model.sstv) "Ouvir imagem SSTV" else "Ouvir mensagens"
+    Row(
+        Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .background(if (model.busy) c.outgoing else c.surface).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            Modifier.size(60.dp).clip(CircleShape).background(if (model.busy) c.text else c.accent)
+                .clickable(enabled = model.ready, role = Role.Button, onClick = onPrimary).semantics { contentDescription = label },
+            contentAlignment = Alignment.Center
+        ) {
+            RomaGlyph(if (model.busy) R.drawable.roma_ic_stop else R.drawable.roma_ic_microphone, size = 26.dp, tint = if (model.busy) c.background else c.onAccent)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(if (model.listening) "Ouvindo…" else if (model.busy) "Transmitindo…" else "Toque para ouvir",
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = c.text)
+            Text(if (model.busy) model.status else if (model.sstv) "Recebe imagens pelo microfone ou cabo USB" else "Recebe mensagens pelo microfone ou cabo USB",
+                style = MaterialTheme.typography.bodySmall, color = c.muted, maxLines = 2)
+            if (model.busy) LinearProgressIndicator(progress = { model.progress }, modifier = Modifier.fillMaxWidth(), color = c.accent, trackColor = c.surfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.MessagesPane(model: AudioViewModel) {
+    val c = LocalRomaColors.current
+    val list = rememberLazyListState()
+    LaunchedEffect(model.messages.lastOrNull()?.id) { if (model.messages.isNotEmpty()) list.animateScrollToItem(model.messages.size) }
+    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item(key = "more") {
+            if ("secure" in model.more || "open" in model.more) TextButton(
+                onClick = { model.loadMore("secure"); model.loadMore("open") },
+                enabled = "secure" !in model.loadingPages && "open" !in model.loadingPages,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Carregar mensagens anteriores", color = c.accent) }
+            if (model.messages.isEmpty() && model.ready) Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                RomaGlyph(R.drawable.roma_ic_audio, size = 36.dp, tint = c.accent)
+                Text("Nenhuma mensagem por áudio ainda", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = c.text)
+                Text("Conecte o rádio, toque em ouvir para receber ou escreva abaixo para transmitir.", style = MaterialTheme.typography.bodyMedium, color = c.muted)
+            }
+        }
+        items(model.messages, key = { it.id }) { entry -> AudioBubble(model, entry) }
+    }
+    Composer(model)
+}
+
+@Composable
+private fun AudioBubble(model: AudioViewModel, entry: AudioEntry) {
+    val c = LocalRomaColors.current
+    var menu by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (entry.outgoing) Arrangement.End else Arrangement.Start) {
+        Box {
+            Column(
+                Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(16.dp)).background(if (entry.outgoing) c.outgoing else c.surface)
+                    .clickable { menu = true }.padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val tint = if (entry.encrypted) c.status else c.accent
+                    RomaGlyph(if (entry.encrypted) R.drawable.roma_ic_lock else R.drawable.roma_ic_lock_open, size = 13.dp, tint = tint)
+                    Text(if (entry.encrypted) "Criptografada" else "Aberta", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = tint)
+                }
+                Text(entry.text.orEmpty(), color = c.text)
+                Text("${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(entry.time))} · ${entry.state}", style = MaterialTheme.typography.labelSmall, color = c.muted)
+            }
+            DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem(text = { Text("Excluir", color = c.accent) }, enabled = entry.state != "Transmitindo", onClick = { menu = false; model.delete(entry) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun Composer(model: AudioViewModel) {
+    val c = LocalRomaColors.current
+    val limit = if (model.encrypted) 95 else 170
+    val bytes = model.draft.toByteArray(Charsets.UTF_8).size
+    val canSend = model.ready && !model.busy && model.draft.isNotEmpty() && bytes <= limit
+    Column(Modifier.fillMaxWidth().imePadding().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val lockLabel = if (model.encrypted) "Criptografia ligada" else "Criptografia desligada"
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).background(if (model.encrypted) c.statusContainer else c.outgoing)
+                    .clickable(enabled = !model.busy, role = Role.Switch) { model.encrypted = !model.encrypted }
+                    .semantics { contentDescription = lockLabel; stateDescription = lockLabel },
+                contentAlignment = Alignment.Center
+            ) { RomaGlyph(if (model.encrypted) R.drawable.roma_ic_lock else R.drawable.roma_ic_lock_open, tint = if (model.encrypted) c.status else c.accent) }
+            Row(
+                Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp)).background(c.surface).padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(Modifier.weight(1f)) {
+                    if (model.draft.isEmpty()) Text(if (model.encrypted) "Mensagem criptografada" else "Mensagem aberta", color = c.muted)
+                    BasicTextField(model.draft, { model.draft = it }, maxLines = 4, textStyle = TextStyle(color = c.text, fontSize = MaterialTheme.typography.bodyLarge.fontSize),
+                        cursorBrush = SolidColor(c.accent), modifier = Modifier.fillMaxWidth())
+                }
+                Text("$bytes/$limit", style = MaterialTheme.typography.labelMedium, color = if (bytes > limit) c.accent else c.muted,
+                    modifier = Modifier.semantics { contentDescription = "$bytes de $limit bytes" })
+            }
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).background(if (canSend) c.accent else c.accent.copy(alpha = .45f))
+                    .clickable(enabled = canSend, role = Role.Button) { model.send() }.semantics { contentDescription = "Transmitir" },
+                contentAlignment = Alignment.Center
+            ) { RomaGlyph(R.drawable.roma_ic_send, tint = c.onAccent) }
+        }
+        Text(if (model.encrypted) "Só quem tem a mesma chave consegue ler. Segure o PTT do rádio ao transmitir." else "Aberta: qualquer receptor compatível pode ler.",
+            Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelMedium, color = if (model.encrypted) c.muted else c.accent)
+    }
+}
+
+@Composable
+private fun ColumnScope.ImagesPane(model: AudioViewModel, onPick: () -> Unit, onOpen: (AudioEntry) -> Unit) {
+    val c = LocalRomaColors.current
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(4f / 3).clip(RoundedCornerShape(16.dp))) {
+            Image(model.photo.asImageBitmap(), "Imagem a transmitir", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Text("Robot 36 · 320 × 240 · ~37 s", Modifier.align(Alignment.BottomStart).padding(10.dp).background(Color.Black.copy(alpha = .65f), RoundedCornerShape(8.dp))
+                .padding(horizontal = 8.dp, vertical = 4.dp), color = Color.White, style = MaterialTheme.typography.labelMedium)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            RomaSecondaryButton("Escolher foto", onPick, Modifier.weight(1f), enabled = !model.busy, icon = R.drawable.roma_ic_image)
+            RomaPrimaryButton("Transmitir", { model.send() }, Modifier.weight(1f), enabled = model.ready && !model.busy, icon = R.drawable.roma_ic_send)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RomaGlyph(R.drawable.roma_ic_lock_open, size = 14.dp, tint = c.accent)
+            Text(" Imagens SSTV não têm criptografia.", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = c.accent)
+            TextButton(onClick = { model.photo = AudioViewModel.testImage() }, enabled = !model.busy) { Text("Imagem de teste", color = c.accent) }
+        }
+        model.receivedImage?.let {
+            Text(if (model.receivedComplete) "Imagem recebida" else "Recebendo imagem… pode estar incompleta", fontWeight = FontWeight.SemiBold, color = c.text)
+            Image(it.asImageBitmap(), "Imagem SSTV recebida", Modifier.fillMaxWidth().aspectRatio(4f / 3).clip(RoundedCornerShape(16.dp)), contentScale = ContentScale.Crop)
+        }
+        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Galeria", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = c.text)
+            Text("${model.gallery.size} imagens", style = MaterialTheme.typography.bodySmall, color = c.muted)
+        }
+        if (model.gallery.isEmpty()) Text("Imagens recebidas completas e envios concluídos aparecem aqui.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+        model.gallery.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { entry ->
+                    Box(Modifier.weight(1f).aspectRatio(4f / 3).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { onOpen(entry) }
+                        .semantics { contentDescription = if (entry.outgoing) "Imagem enviada" else "Imagem recebida" }) {
+                        AudioGalleryThumbnail(model, entry, Modifier.fillMaxSize())
+                        Text(if (entry.outgoing) "Enviada" else "Recebida", Modifier.align(Alignment.BottomStart).padding(4.dp)
+                            .background(Color.Black.copy(alpha = .65f), RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+                            color = Color.White, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        if ("photo" in model.more) TextButton(onClick = { model.loadMore("photo") }, enabled = "photo" !in model.loadingPages) { Text("Carregar mais imagens", color = c.accent) }
+    }
+}
+
+/** Settings › Audio: shared key pairing, VOX, transmission tips and storage. */
+@Composable
+fun AudioSettings(model: AudioViewModel) {
+    val c = LocalRomaColors.current
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    var showQR by remember { mutableStateOf(false) }
+    var scanner by remember { mutableStateOf(false) }
+    var cameraPending by remember { mutableStateOf(false) }
+    var pasting by remember { mutableStateOf(false) }
+    var proposedKey by remember { mutableStateOf<String?>(null) }
+    var keyInput by remember { mutableStateOf("") }
+    var confirmClear by remember { mutableStateOf(false) }
+    val locked = model.busy || !model.ready
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (cameraPending) {
+            cameraPending = false
+            if (allowed && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) scanner = true
+            else if (!allowed) model.error = "Autorize a câmera nas configurações ou cole a chave."
+        }
+    }
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) { showQR = false; scanner = false; pasting = false; proposedKey = null; keyInput = "" }
+            if (event == Lifecycle.Event.ON_STOP) cameraPending = false
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer); showQR = false; scanner = false; keyInput = "" }
+    }
+    LaunchedEffect(model.ready) { if (!model.ready) { showQR = false; scanner = false; proposedKey = null; keyInput = "" } }
+    val fingerprint = remember(model.sharedKey) {
+        MessageDigest.getInstance("SHA-256").digest(model.sharedKey.toByteArray()).take(4).joinToString("") { "%02X".format(it) }.let { "${it.take(4)} · ${it.takeLast(4)}" }
+    }
+
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
+        RomaLargeTitle("Áudio")
+        RomaSectionHeader("Chave das mensagens criptografadas")
+        RomaCard {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    RomaIconTile(R.drawable.roma_ic_key)
+                    Column {
+                        Text("Chave ativa · AES-256-GCM", fontWeight = FontWeight.SemiBold, color = c.text)
+                        Text("Impressão: $fingerprint", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                    }
+                }
+                if (showQR) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { QRCodeImage(AudioPairing.PREFIX + model.sharedKey, 220.dp) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RomaSecondaryButton(if (showQR) "Ocultar QR" else "Mostrar QR", { showQR = !showQR }, Modifier.weight(1f), enabled = !locked)
+                    RomaSecondaryButton("Ler QR", { cameraPending = true; camera.launch(Manifest.permission.CAMERA) }, Modifier.weight(1f), enabled = !locked && !cameraPending)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RomaSecondaryButton("Colar chave", { keyInput = ""; pasting = true }, Modifier.weight(1f), enabled = !locked)
+                    RomaSecondaryButton("Gerar nova", { proposedKey = AudioEnvelope.newKey() }, Modifier.weight(1f), enabled = !locked)
+                }
+                TextButton(onClick = {
+                    val clip = ClipData.newPlainText("ROMA Audio key", model.sharedKey)
+                    if (Build.VERSION.SDK_INT >= 33) clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
+                }, enabled = !locked) { Text("Copiar chave", color = c.accent, fontWeight = FontWeight.SemiBold) }
+                Text("O QR e a chave dão acesso às mensagens. Mostre só para quem vai conversar com você.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+            }
+        }
+        RomaSectionHeader("Transmissão")
+        RomaCard {
+            RomaToggleRow("Preparar VOX", model.vox, { model.vox = it; model.saveSettings() },
+                subtitle = "Adiciona 1 s de tom antes de cada envio para acionar o rádio.", enabled = !locked)
+            RomaRowDivider(16.dp)
+            Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                RomaGlyph(R.drawable.roma_ic_info, size = 20.dp, tint = c.muted)
+                Text("O áudio sai pelo alto-falante ou cabo USB. Segure o PTT antes de transmitir e solte ao terminar, ou use VOX no rádio. Use volume moderado para não distorcer. A escuta para sozinha após 60 s sem sinal, e a tela fica acesa durante envio e recepção.",
+                    style = MaterialTheme.typography.bodySmall, color = c.muted)
+            }
+        }
+        RomaSectionHeader("Armazenamento", danger = true)
+        RomaCard {
+            RomaRow("Apagar histórico, galeria e chave de áudio", icon = R.drawable.roma_ic_trash, destructive = true, enabled = !model.busy) { confirmClear = true }
+        }
+        Text("Fotos já exportadas para a galeria do aparelho não são apagadas.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = c.muted)
+    }
+
+    if (scanner) Dialog(onDismissRequest = { scanner = false }) {
+        Surface(shape = RoundedCornerShape(16.dp), color = c.surface) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Ler chave ROMA", style = MaterialTheme.typography.titleMedium, color = c.text)
+                Box(Modifier.fillMaxWidth().height(320.dp).clip(RoundedCornerShape(12.dp))) {
+                    ScannerView(onScan = { value ->
                         if (scanner && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && model.ready && !model.busy) {
-                        try {proposedKey=AudioPairing.key(value,qr=true)} catch(e:Exception){model.error=e.message}
-                        scanner=false
+                            try { proposedKey = AudioPairing.key(value, qr = true) } catch (e: Exception) { model.error = e.message }
+                            scanner = false
                         }
-                    }, onUnavailable={model.error="Câmera indisponível. Cole a chave ou tente novamente."; scanner=false})
+                    }, onUnavailable = { model.error = "Câmera indisponível. Cole a chave ou tente novamente."; scanner = false })
                 }
-                TextButton({scanner=false}) {Text("Cancelar")}
+                TextButton(onClick = { scanner = false }) { Text("Cancelar", color = c.accent) }
             }
         }
     }
+    if (pasting) AlertDialog(
+        onDismissRequest = { pasting = false; keyInput = "" },
+        title = { Text("Colar chave") },
+        text = { OutlinedTextField(keyInput, { keyInput = it }, label = { Text("Chave em Base64") }, visualTransformation = PasswordVisualTransformation(), singleLine = true) },
+        confirmButton = {
+            TextButton(onClick = {
+                try { proposedKey = AudioPairing.key(keyInput) } catch (e: Exception) { model.error = e.message }
+                pasting = false; keyInput = ""
+            }, enabled = keyInput.isNotBlank()) { Text("Usar chave", color = c.accent) }
+        },
+        dismissButton = { TextButton(onClick = { pasting = false; keyInput = "" }) { Text("Cancelar") } },
+    )
     proposedKey?.let { key ->
-        AlertDialog(onDismissRequest={proposedKey=null}, title={Text("Substituir a chave compartilhada?")}, text={Text("Use a mesma chave no outro celular. O histórico será mantido.")},
-            confirmButton={TextButton({model.saveSettings(key); proposedKey=null; keyInput=""; showQR=false}) {Text("Substituir")}},
-            dismissButton={TextButton({proposedKey=null}) {Text("Cancelar")}})
+        if (!pasting && !scanner) AlertDialog(onDismissRequest = { proposedKey = null }, title = { Text("Substituir a chave compartilhada?") },
+            text = { Text("Use a mesma chave no outro celular. O histórico será mantido.") },
+            confirmButton = { TextButton({ model.saveSettings(key); proposedKey = null; showQR = false }) { Text("Substituir", color = c.accent) } },
+            dismissButton = { TextButton({ proposedKey = null }) { Text("Cancelar") } })
     }
-    if(confirmClear) AlertDialog(onDismissRequest={confirmClear=false},title={Text("Apagar tudo de Áudio?")},text={Text("Histórico, galeria e chave serão removidos. Fotos exportadas não serão apagadas.")},
-        confirmButton={TextButton({confirmClear=false; showQR=false; revealKey=false; keyInput=""; model.clear()}) {Text("Apagar")}}, dismissButton={TextButton({confirmClear=false}) {Text("Cancelar")}})
-    selectedImage?.let { entry -> AudioGalleryDetail(model, entry) {selectedImage=null} }
+    if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text("Apagar tudo de Áudio?") },
+        text = { Text("Histórico, galeria e chave serão removidos. Fotos exportadas não serão apagadas.") },
+        confirmButton = { TextButton({ confirmClear = false; showQR = false; keyInput = ""; model.clear() }) { Text("Apagar", color = c.accent) } },
+        dismissButton = { TextButton({ confirmClear = false }) { Text("Cancelar") } })
 }
 
 @Composable

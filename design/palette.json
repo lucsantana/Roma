@@ -9,7 +9,9 @@
     "muted": "#60655C",
     "divider": "#D8D9CD",
     "outgoing": "#FBE2D5",
-    "status": "#3C674F"
+    "status": "#3C674F",
+    "onAccent": "#FFFFFF",
+    "statusContainer": "#E2EEE6"
   },
   "dark": {
     "accent": "#FF987A",
@@ -20,6 +22,8 @@
     "muted": "#BAC2B4",
     "divider": "#465043",
     "outgoing": "#533024",
-    "status": "#A9D5B7"
+    "status": "#A9D5B7",
+    "onAccent": "#3A1206",
+    "statusContainer": "#24382C"
   }
 }

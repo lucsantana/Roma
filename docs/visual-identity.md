@@ -16,6 +16,14 @@ The orange Roma symbol on a warm light field is the brand reference. The existin
 | Dividers | #D8D9CD | #465043 |
 | Outgoing text bubble | #FBE2D5 | #533024 |
 | Positive status | #3C674F | #A9D5B7 |
+| Text and icons on filled actions | #FFFFFF | #3A1206 |
+| Encrypted / positive badge background | #E2EEE6 | #24382C |
+
+## Interface icons
+
+Both apps draw the same glyphs from one source: [design/icons](../design/icons), a selection of [Phosphor](https://phosphoricons.com) icons (MIT, licence kept beside them). `scripts/icons.py` generates Android VectorDrawables (`R.drawable.roma_ic_<name>`) and iOS template image sets (`roma_<name>`) with the same names; `tests/test_icons.py` fails if the outputs drift or if Roma code uses SF Symbols or Material icons. Tabs use the regular weight and switch to the filled weight when selected. To add an icon, copy its SVG into `design/icons/svg/`, list it in `icons.json` and run `python3 scripts/icons.py`.
+
+Upstream Bitchat screens opened from Roma keep their own icons.
 
 ## Icons, launch and app-switcher cover
 

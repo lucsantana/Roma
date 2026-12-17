@@ -1,58 +1,46 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import CryptoKit
 import SwiftUI
 import PhotosUI
 import Photos
 
+/// Audio workspace: one conversation with an encryption lock in the composer, one big listen button,
+/// and SSTV images with their gallery. Key, VOX and storage live in Settings › Audio.
 struct AudioPane: View {
-    @StateObject private var audio = AudioSession()
+    @ObservedObject var audio: AudioSession
     @State private var selectedPhoto: PhotosPickerItem?
-    @State private var tab = 0
-    @State private var showQR = false
-    @State private var scanner = false
-    @State private var proposedKey: String?
-    @State private var keyInput = ""
-    @State private var revealKey = false
-    @State private var confirmClear = false
     @State private var selectedImage: AudioEntry?
-    @State private var notice: String?
+    @State private var showSettings = false
     @Environment(\.scenePhase) private var phase
+    @Environment(\.colorScheme) private var scheme
+
+    private var accent: Color { RomaPalette.accent(scheme) }
+    private var muted: Color { RomaPalette.muted(scheme) }
+    private var limit: Int { audio.encrypted ? 95 : 170 }
+    private var bytes: Int { audio.draft.utf8.count }
+    private var unreadText: Int { audio.messages.filter { $0.text != nil && $0.unread }.count }
 
     var body: some View {
-        VStack(spacing: 12) {
-            Picker("Área de áudio", selection: $audio.sstv) {
-                Text("Rattlegram").tag(false); Text("SSTV").tag(true)
-            }.pickerStyle(.segmented).disabled(audio.busy).padding(.horizontal)
-            Picker("Abas", selection: $tab) {
-                Text(audio.sstv ? "Transmitir / Receber" : "Criptografadas\(unread(true))").tag(0)
-                Text(audio.sstv ? "Galeria" : "Abertas\(unread(false))").tag(1)
-                Text("Configurações").tag(2)
-            }.pickerStyle(.segmented).padding(.horizontal)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if !audio.ready { Text("Arquivo indisponível ou carregando…").font(.footnote) }
-                    if tab == 2 { settings }
-                    else if audio.sstv {
-                        if tab == 1 { gallery }
-                        else { sstv }
-                    } else { conversation }
-                }.padding(.horizontal, 20).padding(.bottom)
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                RomaChip(title: "Mensagens", selected: !audio.sstv, badge: audio.sstv ? unreadText : 0) { audio.sstv = false }
+                RomaChip(title: "Imagens SSTV", selected: audio.sstv) { audio.sstv = true }
+                Spacer()
+                Button { showSettings = true } label: {
+                    RomaGlyph(.sliders).foregroundStyle(muted).frame(width: 44, height: 44)
+                }.accessibilityLabel("Ajustes de áudio")
             }
-            VStack(alignment: .leading, spacing: 6) {
-                if tab != 2 && !(audio.sstv && tab == 1) {
-                    HStack {
-                        Button("Transmitir") { audio.encrypted = tab == 0; audio.send() }
-                            .buttonStyle(.borderedProminent).disabled(!audio.ready || audio.busy || (!audio.sstv && audio.draft.isEmpty))
-                        Button("Receber") { audio.requestListen() }.buttonStyle(.bordered).disabled(!audio.ready || audio.busy)
-                    }
-                }
-                if audio.busy {
-                    Button("Parar") { audio.stop() }.buttonStyle(.bordered)
-                    ProgressView(value: audio.progress)
-                }
-                Text(audio.status).font(.caption.bold()).accessibilityAddTraits(.updatesFrequently)
-                if let error = audio.error { Text(error).font(.footnote).foregroundStyle(.red) }
-                if let notice { Text(notice).font(.footnote) }
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.bottom, 8)
+            .disabled(audio.busy)
+            .padding(.horizontal, 16).padding(.vertical, 4)
+            listenCard
+            if let error = audio.error {
+                Text(error).font(.footnote).foregroundStyle(accent).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20).padding(.top, 6)
+            }
+            if !audio.ready {
+                Text("Carregando histórico de áudio…").font(.footnote).foregroundStyle(muted).padding(.top, 8)
+            }
+            if audio.sstv { images } else { conversation }
         }
         .onChange(of: selectedPhoto) { item in
             guard let item else { return }
@@ -61,146 +49,322 @@ struct AudioPane: View {
                 do {
                     if let data = try await item.loadTransferable(type: Data.self), audio.contentEpoch == epoch, audio.ready, !audio.busy { try audio.loadPhoto(data) }
                 } catch { audio.error = error.localizedDescription }
+                selectedPhoto = nil
             }
         }
-        .onChange(of: audio.ready) { ready in
-            if !ready { selectedImage = nil; showQR = false; scanner = false; proposedKey = nil; revealKey = false; keyInput = "" }
+        .onChange(of: audio.ready) { ready in if !ready { selectedImage = nil } }
+        .onChange(of: audio.sstv) { _ in selectedImage = nil; audio.markRead(audio.sstv ? nil : "text") }
+        .onAppear { audio.markRead(audio.sstv ? nil : "text") }
+        .onChange(of: phase) { value in
+            if value == .background || (value == .inactive && audio.busy) { audio.stop() }
         }
-        .onChange(of: tab) { _ in selectionChanged() }
-        .onChange(of: audio.sstv) { _ in tab = 0; selectionChanged() }
-        .onChange(of: phase) {
-            if $0 != .active { showQR = false; scanner = false; proposedKey = nil; revealKey = false; keyInput = "" }
-            if $0 == .background || ($0 == .inactive && audio.busy) { audio.stop() }
+        .onDisappear { audio.stop(); audio.markRead(nil) }
+        .sheet(item: $selectedImage) { entry in AudioGalleryDetail(audio: audio, entry: entry) }
+        .sheet(isPresented: $showSettings) {
+            NavigationStack {
+                RomaAudioSettingsView(audio: audio)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button(romaText("roma_done")) { showSettings = false } } }
+            }.tint(accent)
         }
-        .onDisappear { audio.stop(); showQR = false; scanner = false; revealKey = false; keyInput = "" }
+    }
+
+    // MARK: Listen / transmit status
+
+    private var listenCard: some View {
+        HStack(spacing: 14) {
+            Button {
+                if audio.busy { audio.stop() } else { audio.requestListen() }
+            } label: {
+                RomaGlyph(audio.busy ? .stop : .microphone, size: 26)
+                    .foregroundStyle(audio.busy ? RomaPalette.background(scheme) : RomaPalette.onAccent(scheme))
+                    .frame(width: 60, height: 60)
+                    .background(audio.busy ? RomaPalette.text(scheme) : accent, in: Circle())
+            }
+            .disabled(!audio.ready)
+            .accessibilityLabel(audio.busy ? "Parar" : (audio.sstv ? "Ouvir imagem SSTV" : "Ouvir mensagens"))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(audio.listening ? "Ouvindo…" : audio.busy ? "Transmitindo…" : "Toque para ouvir")
+                    .font(.headline)
+                Text(audio.busy ? audio.status : (audio.sstv ? "Recebe imagens pelo microfone ou cabo USB" : "Recebe mensagens pelo microfone ou cabo USB"))
+                    .font(.footnote).foregroundStyle(muted).lineLimit(2)
+                    .accessibilityAddTraits(.updatesFrequently)
+                if audio.busy { ProgressView(value: audio.progress).tint(accent) }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(audio.busy ? RomaPalette.outgoing(scheme) : RomaPalette.surface(scheme), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(.horizontal, 16).padding(.top, 4)
+    }
+
+    // MARK: Messages
+
+    private var conversation: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        if audio.more.contains("secure") || audio.more.contains("open") {
+                            Button("Carregar mensagens anteriores") { audio.loadMore("secure"); audio.loadMore("open") }
+                                .font(.footnote.weight(.semibold))
+                                .disabled(audio.loadingPages.contains("secure") || audio.loadingPages.contains("open"))
+                        }
+                        if audio.messages.isEmpty && audio.ready {
+                            VStack(spacing: 8) {
+                                RomaGlyph(.audio, size: 36).foregroundStyle(accent)
+                                Text("Nenhuma mensagem por áudio ainda").font(.headline)
+                                Text("Conecte o rádio, toque em ouvir para receber ou escreva abaixo para transmitir.")
+                                    .font(.subheadline).foregroundStyle(muted).multilineTextAlignment(.center)
+                            }.padding(28)
+                        }
+                        ForEach(audio.messages) { entry in bubble(entry).id(entry.id) }
+                    }.padding(.horizontal, 16).padding(.vertical, 12)
+                }
+                .onAppear { if let last = audio.messages.last { proxy.scrollTo(last.id, anchor: .bottom) } }
+                .onChange(of: audio.messages.last?.id) { id in if let id { withAnimation { proxy.scrollTo(id, anchor: .bottom) } } }
+            }
+            composer
+        }
+    }
+
+    private func bubble(_ entry: AudioEntry) -> some View {
+        HStack {
+            if entry.outgoing { Spacer(minLength: 48) }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    RomaGlyph(entry.encrypted ? .lock : .lock_open, size: 13)
+                    Text(entry.encrypted ? "Criptografada" : "Aberta")
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(entry.encrypted ? RomaPalette.status(scheme) : accent)
+                Text(entry.text ?? "").textSelection(.enabled)
+                Text("\(entry.date.formatted(date: .omitted, time: .shortened)) · \(entry.state)")
+                    .font(.caption2).foregroundStyle(muted)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .background(entry.outgoing ? RomaPalette.outgoing(scheme) : RomaPalette.surface(scheme), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contextMenu {
+                Button(role: .destructive) { audio.delete(entry) } label: { Text("Excluir") }.disabled(entry.state == "Transmitindo")
+            }
+            .accessibilityElement(children: .combine)
+            if !entry.outgoing { Spacer(minLength: 48) }
+        }
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .bottom, spacing: 8) {
+                Button { audio.encrypted.toggle() } label: {
+                    RomaGlyph(audio.encrypted ? .lock : .lock_open)
+                        .foregroundStyle(audio.encrypted ? RomaPalette.status(scheme) : accent)
+                        .frame(width: 44, height: 44)
+                        .background(audio.encrypted ? RomaPalette.statusContainer(scheme) : RomaPalette.outgoing(scheme), in: Circle())
+                }
+                .disabled(audio.busy)
+                .accessibilityLabel(audio.encrypted ? "Criptografia ligada" : "Criptografia desligada")
+                .accessibilityHint("Toque para alternar entre mensagem criptografada e aberta")
+                HStack(alignment: .bottom, spacing: 8) {
+                    TextField(audio.encrypted ? "Mensagem criptografada" : "Mensagem aberta", text: $audio.draft, axis: .vertical)
+                        .lineLimit(1...4).padding(.vertical, 11)
+                    Text("\(bytes)/\(limit)").font(.caption.monospacedDigit())
+                        .foregroundStyle(bytes > limit ? accent : muted).padding(.bottom, 13)
+                        .accessibilityLabel("\(bytes) de \(limit) bytes")
+                }
+                .padding(.horizontal, 14)
+                .background(RomaPalette.surface(scheme), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(RomaPalette.divider(scheme)))
+                Button { audio.send() } label: {
+                    RomaGlyph(.send).foregroundStyle(RomaPalette.onAccent(scheme)).frame(width: 44, height: 44).background(accent, in: Circle())
+                }
+                .disabled(!audio.ready || audio.busy || audio.draft.isEmpty || bytes > limit)
+                .opacity(!audio.ready || audio.busy || audio.draft.isEmpty || bytes > limit ? 0.45 : 1)
+                .accessibilityLabel("Transmitir")
+            }
+            Text(audio.encrypted ? "Só quem tem a mesma chave consegue ler. Segure o PTT do rádio ao transmitir."
+                                 : "Aberta: qualquer receptor compatível pode ler.")
+                .font(.caption).foregroundStyle(audio.encrypted ? muted : accent).padding(.horizontal, 4)
+        }
+        .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 10)
+    }
+
+    // MARK: SSTV images
+
+    private var images: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                picture(audio.photo, label: "Imagem a transmitir")
+                    .overlay(alignment: .bottomLeading) {
+                        Text("Robot 36 · 320 × 240 · ~37 s").font(.caption).foregroundStyle(.white)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 8)).padding(10)
+                    }
+                HStack(spacing: 10) {
+                    PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                        HStack(spacing: 8) { RomaGlyph(.image, size: 20); Text("Escolher foto") }
+                    }
+                    .buttonStyle(RomaSecondaryButtonStyle())
+                    Button { audio.send() } label: {
+                        HStack(spacing: 8) { RomaGlyph(.send, size: 20); Text("Transmitir") }
+                    }
+                    .buttonStyle(RomaPrimaryButtonStyle())
+                    .disabled(!audio.ready || audio.busy)
+                }.disabled(audio.busy)
+                HStack {
+                    HStack(spacing: 6) { RomaGlyph(.lock_open, size: 14); Text("Imagens SSTV não têm criptografia.") }
+                        .font(.caption).foregroundStyle(accent)
+                    Spacer()
+                    Button("Imagem de teste") { audio.photo = AudioSession.testImage() }.font(.caption.weight(.semibold)).disabled(audio.busy)
+                }
+                if let pixels = audio.receivedImage {
+                    Text(audio.receivedComplete ? "Imagem recebida" : "Recebendo imagem… pode estar incompleta").font(.subheadline.weight(.semibold))
+                    picture(pixels, label: "Imagem SSTV recebida")
+                }
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Galeria").font(.headline)
+                    Spacer()
+                    Text("\(audio.gallery.count) imagens").font(.footnote).foregroundStyle(muted)
+                }.padding(.top, 8)
+                if audio.gallery.isEmpty {
+                    Text("Imagens recebidas completas e envios concluídos aparecem aqui.").font(.footnote).foregroundStyle(muted)
+                }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+                    ForEach(audio.gallery) { entry in
+                        Button { selectedImage = entry } label: {
+                            AudioGalleryThumbnail(audio: audio, entry: entry)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(alignment: .bottomLeading) {
+                                    Text(entry.outgoing ? "Enviada" : "Recebida").font(.caption2).foregroundStyle(.white)
+                                        .padding(.horizontal, 5).padding(.vertical, 1)
+                                        .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 6)).padding(4)
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(entry.outgoing ? "Imagem enviada" : "Imagem recebida"), \(entry.date.formatted())")
+                    }
+                }
+                if audio.more.contains("photo") {
+                    Button("Carregar mais imagens") { audio.loadMore("photo") }.font(.footnote.weight(.semibold))
+                        .disabled(audio.loadingPages.contains("photo"))
+                }
+            }.padding(16)
+        }
+    }
+
+    @ViewBuilder private func picture(_ pixels: [UInt32], label: String) -> some View {
+        if let image = AudioSession.cgImage(pixels) {
+            Image(image, scale: 1, label: Text(label)).resizable().aspectRatio(4/3, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+    }
+}
+
+/// Settings › Audio: shared key pairing, VOX, transmission tips and storage.
+struct RomaAudioSettingsView: View {
+    @ObservedObject var audio: AudioSession
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.colorScheme) private var scheme
+    @State private var showQR = false
+    @State private var scanner = false
+    @State private var pasting = false
+    @State private var proposedKey: String?
+    @State private var keyInput = ""
+    @State private var confirmClear = false
+
+    private var locked: Bool { audio.busy || !audio.ready }
+    private var fingerprint: String {
+        let digest = SHA256.hash(data: Data(audio.sharedKey.utf8)).prefix(4).map { String(format: "%02X", $0) }.joined()
+        return "\(digest.prefix(4)) · \(digest.suffix(4))"
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                RomaSectionHeader(title: "Chave das mensagens criptografadas")
+                RomaCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 12) {
+                            RomaIconTile(icon: .key)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Chave ativa · AES-256-GCM").font(.body.weight(.semibold))
+                                Text("Impressão: \(fingerprint)").font(.footnote.monospacedDigit()).foregroundStyle(RomaPalette.muted(scheme))
+                            }
+                        }
+                        if showQR && phase == .active {
+                            QRCodeImage(data: AudioPairing.prefix + audio.sharedKey, size: 220)
+                                .frame(maxWidth: .infinity).accessibilityLabel("QR contendo a chave secreta")
+                        }
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                            Button(showQR ? "Ocultar QR" : "Mostrar QR") { showQR.toggle() }.buttonStyle(RomaSecondaryButtonStyle())
+                            Button("Ler QR") { scanner = true }.buttonStyle(RomaSecondaryButtonStyle())
+                            Button("Colar chave") { keyInput = ""; pasting = true }.buttonStyle(RomaSecondaryButtonStyle())
+                            Button("Gerar nova") { proposedKey = AudioEnvelope.newKey() }.buttonStyle(RomaSecondaryButtonStyle())
+                        }.disabled(locked)
+                        Button("Copiar chave") {
+                            #if os(iOS)
+                            UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: audio.sharedKey]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+                            #else
+                            NSPasteboard.general.clearContents(); NSPasteboard.general.setString(audio.sharedKey, forType: .string)
+                            #endif
+                        }.font(.subheadline.weight(.semibold)).disabled(locked)
+                        Text("O QR e a chave dão acesso às mensagens. Mostre só para quem vai conversar com você. A cópia expira em 2 minutos.")
+                            .font(.footnote).foregroundStyle(RomaPalette.muted(scheme))
+                    }.padding(16)
+                }
+                RomaSectionHeader(title: "Transmissão")
+                RomaCard {
+                    RomaToggleRow(title: "Preparar VOX", subtitle: "Adiciona 1 s de tom antes de cada envio para acionar o rádio.",
+                                  isOn: Binding(get: { audio.vox }, set: { audio.vox = $0; audio.saveSettings() }))
+                        .disabled(locked)
+                    RomaRowDivider(inset: 16)
+                    HStack(alignment: .top, spacing: 12) {
+                        RomaGlyph(.info, size: 20).foregroundStyle(RomaPalette.muted(scheme))
+                        Text("O áudio sai pelo alto-falante ou cabo USB. Segure o PTT antes de transmitir e solte ao terminar, ou use VOX no rádio. Use volume moderado para não distorcer. A escuta para sozinha após 60 s sem sinal, e a tela fica acesa durante envio e recepção.")
+                            .font(.footnote).foregroundStyle(RomaPalette.muted(scheme))
+                    }.padding(16)
+                }
+                RomaSectionHeader(title: "Armazenamento", danger: true)
+                RomaCard {
+                    RomaRow(icon: .trash, title: "Apagar histórico, galeria e chave de áudio", destructive: true, action: { confirmClear = true })
+                        .disabled(audio.busy)
+                }
+                Text("Fotos já exportadas para o app Fotos não são apagadas.").font(.footnote).foregroundStyle(RomaPalette.muted(scheme))
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 8)
+            }.padding(.bottom, 32)
+        }
+        .background(RomaPalette.background(scheme))
+        .navigationTitle("Áudio")
+        .onChange(of: phase) { value in if value != .active { showQR = false; scanner = false; proposedKey = nil; pasting = false; keyInput = "" } }
+        .onChange(of: audio.ready) { ready in if !ready { showQR = false; scanner = false; proposedKey = nil; keyInput = "" } }
+        .onDisappear { showQR = false; scanner = false; keyInput = "" }
         .sheet(isPresented: $scanner) {
-            VStack {
+            VStack(spacing: 16) {
                 Text("Ler chave ROMA").font(.headline)
                 CameraScannerView(isActive: phase == .active, onUnavailable: { audio.error = "Câmera indisponível. Autorize nas configurações ou cole a chave." }) { value in
                     guard scanner, phase == .active, audio.ready, !audio.busy else { return }
                     do { proposedKey = try AudioPairing.key(value, qr: true); scanner = false }
                     catch { audio.error = error.localizedDescription; scanner = false }
-                }.frame(height: 320)
-                Button("Cancelar") { scanner = false }
+                }
+                .frame(height: 320).clipShape(RoundedRectangle(cornerRadius: 16))
+                if let error = audio.error { Text(error).font(.footnote).foregroundStyle(RomaPalette.accent(scheme)) }
+                Button(romaText("roma_cancel")) { scanner = false }
             }.padding()
         }
-        .sheet(item: $selectedImage) { entry in
-            AudioGalleryDetail(audio: audio, entry: entry)
-        }
-        .alert("Substituir a chave compartilhada?", isPresented: Binding(get: { proposedKey != nil && !scanner }, set: { if !$0 { proposedKey = nil } })) {
-            Button("Cancelar", role: .cancel) { proposedKey = nil }
-            Button("Substituir") { if let key = proposedKey { audio.saveSettings(key: key) }; proposedKey = nil; keyInput = ""; showQR = false }
+        .alert("Colar chave", isPresented: $pasting) {
+            SecureField("Chave em Base64", text: $keyInput)
+            Button(romaText("roma_cancel"), role: .cancel) { keyInput = "" }
+            Button("Usar chave") {
+                do { proposedKey = try AudioPairing.key(keyInput) } catch { audio.error = error.localizedDescription }
+                keyInput = ""
+            }
+        } message: { Text("Cole a chave de 32 bytes recebida da outra pessoa.") }
+        .alert("Substituir a chave compartilhada?", isPresented: Binding(get: { proposedKey != nil && !scanner && !pasting }, set: { if !$0 { proposedKey = nil } })) {
+            Button(romaText("roma_cancel"), role: .cancel) { proposedKey = nil }
+            Button("Substituir") { if let key = proposedKey { audio.saveSettings(key: key) }; proposedKey = nil; showQR = false }
         } message: { Text("Use a mesma chave no outro celular. O histórico será mantido.") }
         .confirmationDialog("Apagar histórico, galeria e chave de Áudio?", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("Apagar tudo de Áudio", role: .destructive) { showQR = false; revealKey = false; keyInput = ""; audio.clear() }
+            Button("Apagar tudo de Áudio", role: .destructive) { showQR = false; keyInput = ""; audio.clear() }
         } message: { Text("Fotos exportadas para Fotos não serão removidas.") }
-    }
-    private func unread(_ encrypted: Bool) -> String {
-        let n = audio.messages.filter { $0.encrypted == encrypted && $0.unread }.count
-        return n > 0 ? " (\(n))" : ""
-    }
-    private func selectionChanged() {
-        showQR = false; scanner = false; revealKey = false; keyInput = ""
-        audio.markRead(!audio.sstv && tab < 2 ? (tab == 0 ? "secure" : "open") : nil)
-    }
-    private var conversation: some View {
-        let kind = tab == 0 ? "secure" : "open"
-        return VStack(alignment: .leading, spacing: 12) {
-            if tab == 1 { Text("Conversa aberta — qualquer receptor compatível pode ler.").font(.footnote).foregroundStyle(.red) }
-            if audio.more.contains(kind) { Button("Carregar mensagens anteriores") { audio.loadMore(kind) }.disabled(audio.loadingPages.contains(kind)) }
-            LazyVStack(spacing: 10) {
-                ForEach(audio.messages.filter { $0.kind == kind }) { entry in
-                    HStack {
-                        if entry.outgoing { Spacer(minLength: 35) }
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(entry.text ?? "").textSelection(.enabled)
-                            Text(entry.date, style: .time).font(.caption2)
-                            Text(entry.state).font(.caption2).foregroundStyle(.secondary)
-                        }.padding(12).background(entry.outgoing ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
-                            .contextMenu { Button("Excluir", role: .destructive) { audio.delete(entry) }.disabled(entry.state == "Transmitindo") }
-                        if !entry.outgoing { Spacer(minLength: 35) }
-                    }
-                }
-            }
-            TextField("Mensagem", text: $audio.draft, axis: .vertical).lineLimit(2...5).textFieldStyle(.roundedBorder)
-            Text("\(audio.draft.utf8.count)/\(tab == 0 ? 95 : 170) bytes").font(.caption).foregroundStyle(.secondary)
-        }
-    }
-    private var sstv: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Robot 36 · 320 × 240 · SEM CRIPTOGRAFIA").font(.caption.bold()).foregroundStyle(.red)
-            picture(audio.photo, label: "Imagem a transmitir")
-            HStack {
-                PhotosPicker("Escolher foto", selection: $selectedPhoto, matching: .images).disabled(audio.busy)
-                Spacer()
-                Button("Imagem de teste") { audio.photo = AudioSession.testImage() }.disabled(audio.busy)
-            }
-            if let pixels = audio.receivedImage {
-                Text(audio.receivedComplete ? "Imagem recebida" : "Prévia da recepção — pode estar incompleta").font(.caption)
-                picture(pixels, label: "Prévia SSTV recebida")
-            }
-        }
-    }
-    private var gallery: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Imagens SSTV · 320 × 240").font(.headline)
-            if audio.gallery.isEmpty { Text("As imagens recebidas completas e os envios concluídos aparecem aqui.").font(.footnote) }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 135))], spacing: 14) {
-                ForEach(audio.gallery) { entry in
-                    Button { selectedImage = entry } label: {
-                        VStack(alignment: .leading) {
-                            AudioGalleryThumbnail(audio: audio, entry: entry)
-                            Text(entry.outgoing ? "Enviada" : "Recebida").font(.caption.bold())
-                            Text(entry.date, style: .date).font(.caption2)
-                            Text(entry.date, style: .time).font(.caption2)
-                        }
-                    }.buttonStyle(.plain)
-                }
-            }
-            if audio.more.contains("photo") { Button("Carregar mais imagens") { audio.loadMore("photo") }.disabled(audio.loadingPages.contains("photo")) }
-        }
-    }
-    private var settings: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if !audio.sstv {
-                Text("Chave compartilhada · AES-256-GCM").font(.headline)
-                Text("Compartilhe somente com pessoas de confiança. O QR contém a chave secreta.").font(.footnote)
-                Toggle("Mostrar chave", isOn: $revealKey).disabled(audio.busy || !audio.ready)
-                if revealKey { Text(audio.sharedKey).font(.system(.caption, design: .monospaced)).textSelection(.enabled) }
-                HStack {
-                    Button("Copiar chave") {
-                        #if os(iOS)
-                        UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: audio.sharedKey]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
-                        #else
-                        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(audio.sharedKey, forType: .string)
-                        #endif
-                    }
-                    Button(showQR ? "Ocultar QR" : "Exibir QR") { showQR.toggle() }
-                }.disabled(audio.busy || !audio.ready)
-                if showQR && phase == .active { QRCodeImage(data: AudioPairing.prefix + audio.sharedKey, size: 240).accessibilityLabel("QR contendo a chave secreta") }
-                SecureField("Cole a chave Base64", text: $keyInput).textFieldStyle(.roundedBorder).disabled(audio.busy || !audio.ready)
-                HStack {
-                    Button("Usar chave") {
-                        do { proposedKey = try AudioPairing.key(keyInput) } catch { audio.error = error.localizedDescription }
-                    }.disabled(keyInput.isEmpty)
-                    Button("Ler QR") { scanner = true }
-                    Button("Gerar outra") { proposedKey = AudioEnvelope.newKey() }
-                }.disabled(audio.busy || !audio.ready)
-            } else {
-                Text("Robot 36 · 320 × 240 · aproximadamente 37 segundos").font(.headline)
-                Text("SSTV é transmitido sem criptografia.").foregroundStyle(.red)
-            }
-            Toggle("Preparar VOX (+1 s)", isOn: $audio.vox).disabled(audio.busy || !audio.ready)
-                .onChange(of: audio.vox) { _ in audio.saveSettings() }
-            Text("Áudio pela saída do sistema/USB. Segure o PTT antes de transmitir e solte ao terminar, ou configure VOX no rádio. Sem PTT USB automático. Use volume moderado, evitando distorção.").font(.footnote).foregroundStyle(.secondary)
-            Text("Recepção: encerra após 60 segundos sem dados reconhecidos. A tela permanece acesa durante envio e recepção.").font(.footnote)
-            Button("Apagar tudo de Áudio", role: .destructive) { confirmClear = true }.disabled(audio.busy)
-        }
-    }
-    @ViewBuilder private func picture(_ pixels: [UInt32], label: String) -> some View {
-        if let image = AudioSession.cgImage(pixels) {
-            Image(decorative: image, scale: 1).resizable().aspectRatio(4/3, contentMode: .fit).frame(maxHeight: 240).accessibilityLabel(label)
-        }
     }
 }
 
@@ -211,7 +375,7 @@ private struct AudioGalleryThumbnail: View {
     var body: some View {
         Group {
             if let image { Image(decorative: image, scale: 1).resizable().aspectRatio(4/3, contentMode: .fit) }
-            else { Rectangle().fill(Color.secondary.opacity(0.12)).aspectRatio(4/3, contentMode: .fit).overlay(Image(systemName: "photo")) }
+            else { Rectangle().fill(Color.secondary.opacity(0.12)).aspectRatio(4/3, contentMode: .fit).overlay(RomaGlyph(.image).foregroundStyle(.secondary)) }
         }.task(id: entry.id) {
             do { let pixels = try await audio.pixels(entry); if !Task.isCancelled { image = AudioSession.cgImage(pixels) } }
             catch is CancellationError { }
