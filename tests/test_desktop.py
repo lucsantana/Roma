@@ -68,6 +68,24 @@ class DesktopTests(unittest.TestCase):
         strings = (generated / "RomaStrings.kt").read_text(encoding="utf-8")
         self.assertIn('"roma_tab_settings" to "Ajustes"', strings)
 
+    def test_desktop_audio_shares_android_code_and_tests(self):
+        desktop = ROOT / ".build/desktop"
+        android = ROOT / "apps/android/overlay/app/src"
+        pairs = {
+            "main/cpp/AudioJni.cpp": "native/AudioJni.cpp",
+            "main/java/org/roma/messenger/audio/AudioEnvelope.kt": "app/src/main/kotlin/org/roma/messenger/audio/AudioEnvelope.kt",
+            "main/java/org/roma/messenger/audio/AudioModels.kt": "app/src/main/kotlin/org/roma/messenger/audio/AudioModels.kt",
+            "test/java/org/roma/messenger/audio/AudioEnvelopeTest.kt": "app/src/test/kotlin/org/roma/messenger/audio/AudioEnvelopeTest.kt",
+        }
+        for source, target in pairs.items():
+            self.assertEqual((android / source).read_bytes(), (desktop / target).read_bytes(), source)
+        archive_test = (desktop / "app/src/test/kotlin/org/roma/messenger/audio/AudioArchiveTest.kt").read_text(encoding="utf-8")
+        self.assertNotIn("Robolectric", archive_test)
+        self.assertIn("fun pagingPersistenceRotationAndPanicBarrier", archive_test)
+        build = (ROOT / "apps/desktop/app/build.gradle.kts").read_text()
+        self.assertIn('systemProperty("roma.native.dir"', build)
+        self.assertIn("appResourcesRootDir.set(nativeResources)", build)
+
     def test_desktop_settings_warn_that_tor_is_off(self):
         text = (ROOT / "apps/desktop/app/src/main/kotlin/org/roma/desktop/RomaStrings.kt").read_text(encoding="utf-8")
         self.assertIn("Tor indisponível no computador", text)

@@ -50,7 +50,8 @@ class AudioTests(unittest.TestCase):
 
     def test_generated_platforms_use_the_same_audio_core(self):
         for platform, relative in (("android", "app/src/main/cpp/roma"),
-                                   ("ios", "localPackages/RomaAudioDSP/Sources")):
+                                   ("ios", "localPackages/RomaAudioDSP/Sources"),
+                                   ("desktop", "native/roma")):
             generated = ROOT / ".build" / platform / relative
             for source in (ROOT / "shared/audio").rglob("*"):
                 if source.is_file():

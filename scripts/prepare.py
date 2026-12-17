@@ -420,6 +420,13 @@ DESKTOP_CORE_TESTS = ("model/IdentityAnnouncementTest.kt", "model/AuthenticatedP
                       "noise/NoiseExternalVectorTest.kt", "noise/NoiseSessionManagerHandshakeTimeoutTest.kt",
                       "noise/NoiseSessionManagerIdentityBindingTest.kt",
                       "sync/GCSFilterTest.kt", "sync/GCSFilterParameterTest.kt")
+# Roma's own Android overlay files that are plain JVM code, shared unchanged with desktop.
+ANDROID_OVERLAY = ROOT / "apps/android/overlay/app/src"
+DESKTOP_SHARED = ("main/java/org/roma/messenger/audio/AudioEnvelope.kt", "main/java/org/roma/messenger/audio/AudioModels.kt",
+                  "test/java/org/roma/messenger/audio/AudioEnvelopeTest.kt")
+# The Android archive test runs against the desktop archive port; only its Robolectric runner is dropped.
+ROBOLECTRIC_RUNNER = ("import org.junit.runner.RunWith\nimport org.robolectric.RobolectricTestRunner\nimport org.robolectric.annotation.Config\n",
+                      "@RunWith(RobolectricTestRunner::class)\n@Config(sdk=[28], manifest=Config.NONE)\n")
 DESKTOP_PACKAGE = "org.roma.desktop"
 ANDROID_STRING = re.compile(r'<string name="(roma_[a-z0-9_]+)">(.*?)</string>', re.S)
 
@@ -459,6 +466,16 @@ def configure_desktop(upstream: Path, tree: Path) -> None:
                     if re.search(r"^import (android\.(content|bluetooth|net|app)|androidx\.)", path.read_text(encoding="utf-8"), re.M)]
     if android_only:
         raise ValueError(f"Upstream drift: desktop core files now need Android services: {android_only}")
+
+    for name in DESKTOP_SHARED:
+        target = tree / "app/src" / name.replace("/java/", "/kotlin/", 1)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ANDROID_OVERLAY / name, target)
+    archive_test = tree / "app/src/test/kotlin/org/roma/messenger/audio/AudioArchiveTest.kt"
+    shutil.copy2(ANDROID_OVERLAY / "test/java/org/roma/messenger/audio/AudioArchiveTest.kt", archive_test)
+    for text in ROBOLECTRIC_RUNNER:
+        replace_exact(archive_test, text, "")
+    shutil.copy2(ANDROID_OVERLAY / "main/cpp/AudioJni.cpp", tree / "native/AudioJni.cpp")
 
     generated = tree / "app/src/main/kotlin" / DESKTOP_PACKAGE.replace(".", "/") / "generated"
     generated.mkdir(parents=True, exist_ok=True)
@@ -540,7 +557,7 @@ def prepare(platform: str, offline: bool = False) -> Path:
             overlay = ROOT / "apps/desktop"
             shutil.copytree(overlay, stage, ignore=shutil.ignore_patterns("build", ".gradle", ".kotlin"))
             configure_desktop(upstream, stage)
-            native = stage / "native/audio"
+            native = stage / "native/roma"
             license_path = stage / "bitchat-core/LICENSE.md"
         else:
             (configure_android if platform == "android" else configure_ios)(stage)

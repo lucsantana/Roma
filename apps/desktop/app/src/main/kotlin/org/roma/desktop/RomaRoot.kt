@@ -16,10 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,7 +25,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -35,12 +32,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.bitchat.android.protocol.MessageType
-import org.roma.desktop.generated.RomaIcons
+import org.roma.desktop.audio.AudioModel
+import org.roma.desktop.audio.AudioPane
 
 /** WhatsApp Desktop-style layout, as on the Mac: a left rail with Ajustes apart at the bottom. */
 @Composable
-fun RomaRoot(section: RomaSection, onSelect: (RomaSection) -> Unit) {
+fun RomaRoot(
+    section: RomaSection, onSelect: (RomaSection) -> Unit,
+    settingsPage: SettingsPage, onSettingsPage: (SettingsPage) -> Unit,
+    audio: AudioModel,
+) {
     val c = LocalRoma.current
     Row(Modifier.fillMaxSize().background(c.background)) {
         SideRail(section, onSelect)
@@ -50,8 +51,8 @@ fun RomaRoot(section: RomaSection, onSelect: (RomaSection) -> Unit) {
                 RomaSection.CHATS -> ComingSoon(section, "desktop_chats_soon")
                 RomaSection.CHANNELS -> ComingSoon(section, "desktop_channels_soon")
                 RomaSection.RADIO -> ComingSoon(section, "desktop_radio_soon")
-                RomaSection.AUDIO -> ComingSoon(section, "desktop_audio_soon")
-                RomaSection.SETTINGS -> SettingsPane()
+                RomaSection.AUDIO -> AudioPane(audio) { onSettingsPage(SettingsPage.AUDIO); onSelect(RomaSection.SETTINGS) }
+                RomaSection.SETTINGS -> SettingsPane(settingsPage, onSettingsPage, audio)
             }
         }
     }
@@ -115,54 +116,6 @@ private fun ComingSoon(section: RomaSection, bodyKey: String) {
                  fontWeight = FontWeight.SemiBold, color = c.text)
             Spacer(Modifier.height(6.dp))
             Text(RomaStrings[bodyKey], Modifier.widthIn(max = 420.dp), color = c.muted, textAlign = TextAlign.Center)
-        }
-    }
-}
-
-@Composable
-private fun SettingsPane() {
-    val c = LocalRoma.current
-    val version = System.getProperty("jpackage.app-version") ?: "dev"
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PaneTitle(RomaStrings["roma_tab_settings"])
-        Column(Modifier.widthIn(max = 640.dp).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SectionHeader(RomaStrings["desktop_privacy"])
-            Card {
-                SettingsRow(RomaIcons.warning, RomaStrings["desktop_tor_title"], RomaStrings["desktop_tor_body"])
-            }
-            SectionHeader(RomaStrings["desktop_about"])
-            Card {
-                SettingsRow(RomaIcons.info, RomaStrings["desktop_version"], "ROMA $version")
-                Box(Modifier.fillMaxWidth().padding(start = 56.dp).height(1.dp).background(c.divider))
-                SettingsRow(RomaIcons.verified, RomaStrings["desktop_core"],
-                            "${RomaStrings["desktop_core_ready"]} · ${MessageType.entries.size}")
-                Box(Modifier.fillMaxWidth().padding(start = 56.dp).height(1.dp).background(c.divider))
-                SettingsRow(RomaIcons.sliders, RomaStrings["desktop_shortcut_hint"], null)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SectionHeader(text: String) {
-    Text(text.uppercase(), Modifier.padding(start = 12.dp, top = 12.dp), style = MaterialTheme.typography.labelMedium,
-         fontWeight = FontWeight.SemiBold, color = LocalRoma.current.muted)
-}
-
-@Composable
-private fun Card(content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(LocalRoma.current.surface)) { content() }
-}
-
-@Composable
-private fun SettingsRow(icon: ImageVector, title: String, subtitle: String?) {
-    val c = LocalRoma.current
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, Modifier.size(24.dp), tint = c.accent)
-        Spacer(Modifier.width(16.dp))
-        Column {
-            Text(title, color = c.text, fontWeight = FontWeight.Medium)
-            if (subtitle != null) Text(subtitle, color = c.muted, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

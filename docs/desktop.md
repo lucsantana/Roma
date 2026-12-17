@@ -1,6 +1,6 @@
 # Desktop apps
 
-Status: macOS in progress. Windows and Linux: phase 0 (foundation) in progress; no messaging, radio or audio yet.
+Status: macOS in progress. Windows and Linux: phases 0 (foundation) and 1 (Ajustes and Áudio) in progress; no messaging or radio yet.
 
 ## Decision (2026-12-17)
 
@@ -34,6 +34,23 @@ Build: `python3 scripts/prepare.py desktop`, then `./gradlew test :app:run` (or 
 - **Shared design:** the palette (`design/palette.json`), the Phosphor icons (`design/icons/svg`) and the Roma strings (Android `roma.xml`, English and Portuguese) are generated into Kotlin at preparation time, so desktop shows the same colors, glyphs and words as the phones and the Mac. The app icon comes from the Apple app icon with rounded corners.
 - **Navigation:** the same left rail as the Mac, Ajustes at the bottom, `Ctrl+1`–`Ctrl+5` switch sections. Sections not built yet say which phase brings them. Ajustes warns that Tor is not available on desktop.
 - **CI:** job `Desktop Windows build` (`windows-latest`) uploads `roma-windows-debug` (unsigned per-user MSI, no administrator prompt); `Desktop Linux build` uploads `roma-linux-debug` (.deb). Windows SmartScreen warns about the unsigned installer: *More info › Run anyway*.
+
+## Windows and Linux (phase 1: Ajustes and Áudio)
+
+- **Áudio** works like on the phones: one conversation with the lock in the composer (Enter transmits, Shift+Enter adds a line), one listen button, SSTV Robot 36 with a gallery beside the transmit area, *Salvar como PNG…* and *Usar para transmitir*. Pictures are chosen with the native file dialog (PNG, JPEG, BMP, GIF).
+- **Shared code:** `AudioEnvelope.kt` and `AudioModels.kt` (split out of the Android `AudioArchive.kt`) and `AudioJni.cpp` are copied unchanged from the Android overlay; the C++ modem from `shared/audio` is built with CMake (MSVC with a static runtime on Windows, so no Visual C++ redistributable is needed). The desktop `AudioArchive` is a port of the Android one, and the Android `AudioArchiveTest` and `AudioEnvelopeTest` run against it.
+- **Sound devices:** Java Sound; Ajustes › Áudio lists inputs and outputs (USB interfaces included) and remembers the choice per computer. Devices that refuse 16 kHz are opened at 48 or 44.1 kHz and Roma converts the rate; a test checks that an encrypted frame still decodes after 48 kHz and 44.1 kHz conversion.
+- **Storage:** the archive keeps the Android format and rules in `%LOCALAPPDATA%\ROMA\roma-audio` (Linux: `~/.local/share/roma/roma-audio`). Its AES-256-GCM key is protected with DPAPI for the Windows user; on Linux it is a file readable only by the user (Secret Service is not used yet).
+- **Sleep:** Windows does not sleep while transmitting or listening (`SetThreadExecutionState`); Linux uses `systemd-inhibit` when present.
+- **Ajustes** is one place with categories on the left (Áudio, Privacidade, Sobre) and the chosen page on the right. Áudio holds devices, the shared key (fingerprint, show QR, read a QR from a photo or screenshot, paste, generate, copy), VOX, tips and *apagar histórico*. The sliders button in Áudio opens it. There is no camera QR scanner on desktop.
+
+### Windows phase 1 acceptance (pending)
+
+- [ ] Encrypted and open text between the PC and a phone through speaker and microphone, both directions.
+- [ ] SSTV image both directions; the PC stays awake during a 37 s image; PNG export opens in Photos.
+- [ ] Same through a USB audio interface chosen in Ajustes › Áudio.
+- [ ] Key pairing: a QR shown on the PC is read by the phone; a screenshot of the phone's QR is read by the PC.
+- [ ] *Apagar histórico* removes history, gallery and key; a new key is created.
 
 ### Windows phase 0 acceptance (pending)
 

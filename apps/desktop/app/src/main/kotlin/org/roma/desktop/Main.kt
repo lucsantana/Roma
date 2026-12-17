@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.roma.desktop
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -16,6 +17,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import org.roma.desktop.audio.AudioModel
+import org.roma.desktop.platform.LocalAppWindow
 import java.awt.Dimension
 import javax.imageio.ImageIO
 
@@ -25,6 +28,8 @@ private val appIcon by lazy {
 
 fun main() = application {
     var section by remember { mutableStateOf(RomaSection.CHATS) }
+    var settingsPage by remember { mutableStateOf(SettingsPage.AUDIO) }
+    val audio = remember { AudioModel() }
     Window(
         onCloseRequest = ::exitApplication,
         title = "ROMA",
@@ -37,7 +42,9 @@ fun main() = application {
             target != null
         },
     ) {
-        window.minimumSize = Dimension(760, 520)
-        RomaTheme { RomaRoot(section) { section = it } }
+        window.minimumSize = Dimension(900, 600)
+        CompositionLocalProvider(LocalAppWindow provides window) {
+            RomaTheme { RomaRoot(section, { section = it }, settingsPage, { settingsPage = it }, audio) }
+        }
     }
 }
