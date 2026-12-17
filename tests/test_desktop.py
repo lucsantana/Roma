@@ -86,6 +86,26 @@ class DesktopTests(unittest.TestCase):
         self.assertIn('systemProperty("roma.native.dir"', build)
         self.assertIn("appResourcesRootDir.set(nativeResources)", build)
 
+    def test_desktop_radio_shares_android_code_and_reaches_usb_ble_and_tcp(self):
+        desktop = ROOT / ".build/desktop"
+        android = ROOT / "apps/android/overlay/app/src"
+        pairs = {
+            "main/java/org/roma/messenger/radio/RadioModels.kt": "app/src/main/kotlin/org/roma/messenger/radio/RadioModels.kt",
+            "test/java/org/roma/messenger/radio/RadioCodecTest.kt": "app/src/test/kotlin/org/roma/messenger/radio/RadioCodecTest.kt",
+        }
+        for source, target in pairs.items():
+            self.assertEqual((android / source).read_bytes(), (desktop / target).read_bytes(), source)
+        versions = (ROOT / "apps/desktop/gradle/libs.versions.toml").read_text()
+        lock = json.loads((ROOT / "meshtastic.lock.json").read_text())
+        self.assertIn(f'meshtastic-protobufs = "{lock["android"]["version"]}"', versions)
+        radio = ROOT / "apps/desktop/app/src/main/kotlin/org/roma/desktop/radio"
+        links = (radio / "RadioLink.kt").read_text(encoding="utf-8") + (radio / "BleRadio.kt").read_text(encoding="utf-8")
+        for name in ("class SerialLink", "class TcpLink", "class BleRadioLink", "6ba1b218-15a8-461f-9fa8-5dcae273eafd"):
+            self.assertIn(name, links)
+        self.assertIn("4403", links)
+        cmake = (ROOT / "apps/desktop/native/CMakeLists.txt").read_text()
+        self.assertIn("roma_ble", cmake)
+
     def test_desktop_settings_warn_that_tor_is_off(self):
         text = (ROOT / "apps/desktop/app/src/main/kotlin/org/roma/desktop/RomaStrings.kt").read_text(encoding="utf-8")
         self.assertIn("Tor indisponível no computador", text)

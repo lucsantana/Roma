@@ -35,6 +35,24 @@ Build: `python3 scripts/prepare.py desktop`, then `./gradlew test :app:run` (or 
 - **Navigation:** the same left rail as the Mac, Ajustes at the bottom, `Ctrl+1`–`Ctrl+5` switch sections. Sections not built yet say which phase brings them. Ajustes warns that Tor is not available on desktop.
 - **CI:** job `Desktop Windows build` (`windows-latest`) uploads `roma-windows-debug` (unsigned per-user MSI, no administrator prompt); `Desktop Linux build` uploads `roma-linux-debug` (.deb). Windows SmartScreen warns about the unsigned installer: *More info › Run anyway*.
 
+## Windows and Linux (phase 2: Rádio)
+
+- **Three ways to reach a Meshtastic radio**, chosen in *Conectar rádio* (Rádio, Canais or Ajustes › Rádio):
+  - **USB** with jSerialComm at 115200 8N1 (CP210x, CH34x, FTDI and native USB boards appear as COM ports on Windows; on Linux the user needs the `dialout` group). The list refreshes every 2 s, USB adapters first.
+  - **Bluetooth LE**, with the computer as the Meshtastic client (the same GATT service, FROM_RADIO and TO_RADIO as the phone apps; FROM_RADIO is read until empty after each write and polled every 400 ms). Windows uses WinRT through a small C++/WinRT library (`roma_ble.dll`, built by CI with clang-cl); pairing asks for the radio's PIN (default `123456`) in Roma. Linux uses BlueZ over D-Bus (`bluez-dbus`); pair once with `bluetoothctl` if the radio asks for a PIN. This does not touch the Bitchat Bluetooth mesh, which stays off on desktop.
+  - **Wi‑Fi or Ethernet** over TCP port 4403 with the radio's host name or IP (`meshtastic.local` works where mDNS resolves).
+- **Protocol:** USB and TCP use the Meshtastic stream framing (`0x94 0xC3`, 16-bit length, debug console bytes skipped, 32×`0xC3` wake). `RadioSession` is a port of Android's `MeshtasticViewModel`: the same handshake, statuses (*Enviado ao rádio*, *ACK Meshtastic recebido — não é leitura*, network errors), 200-byte UTF‑8 limit, 8 pending messages and reboot handling. `RadioModels.kt` and its `RadioCodecTest` are copied unchanged from the Android overlay.
+- **History:** one sealed AES-256-GCM file per radio (USB port, Bluetooth address or TCP host) in `roma-radio`, in the Android JSON shape; an unreadable file is kept and blocks that radio until *apagar histórico* in Ajustes › Rádio.
+- **Screens:** Rádio lists threads (channels and direct messages) beside the conversation; Canais shows the radio's LoRa channels (Bluetooth mesh channels are disabled with a note).
+- **Tests:** framing (split reads, console noise, resync, size limits) and a fake radio on a local TCP socket that runs the handshake, an incoming UTF‑8 message, a send with Meshtastic ACK, reboot handling and the archive rules through the real `TcpLink`.
+
+### Windows phase 2 acceptance (pending)
+
+- [ ] USB: a T-Beam/Heltec on a COM port connects, shows channels and nodes, exchanges text with a phone, shows the ACK.
+- [ ] Bluetooth: the same radio over BLE after the PIN prompt; unplugging power shows *Rádio Bluetooth desconectado*.
+- [ ] Wi‑Fi: the same radio by IP on port 4403.
+- [ ] History survives closing Roma; *apagar histórico* in Ajustes › Rádio removes it.
+
 ## Windows and Linux (phase 1: Ajustes and Áudio)
 
 - **Áudio** works like on the phones: one conversation with the lock in the composer (Enter transmits, Shift+Enter adds a line), one listen button, SSTV Robot 36 with a gallery beside the transmit area, *Salvar como PNG…* and *Usar para transmitir*. Pictures are chosen with the native file dialog (PNG, JPEG, BMP, GIF).

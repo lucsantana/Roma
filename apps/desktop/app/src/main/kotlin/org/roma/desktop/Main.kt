@@ -19,6 +19,7 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import org.roma.desktop.audio.AudioModel
 import org.roma.desktop.platform.LocalAppWindow
+import org.roma.desktop.radio.RadioSession
 import java.awt.Dimension
 import javax.imageio.ImageIO
 
@@ -28,10 +29,11 @@ private val appIcon by lazy {
 
 fun main() = application {
     var section by remember { mutableStateOf(RomaSection.CHATS) }
-    var settingsPage by remember { mutableStateOf(SettingsPage.AUDIO) }
+    var settingsPage by remember { mutableStateOf(SettingsPage.RADIO) }
     val audio = remember { AudioModel() }
+    val radio = remember { RadioSession() }
     Window(
-        onCloseRequest = ::exitApplication,
+        onCloseRequest = { radio.disconnect(); audio.stop(); exitApplication() },
         title = "ROMA",
         icon = appIcon,
         state = rememberWindowState(size = DpSize(1100.dp, 720.dp)),
@@ -44,7 +46,7 @@ fun main() = application {
     ) {
         window.minimumSize = Dimension(900, 600)
         CompositionLocalProvider(LocalAppWindow provides window) {
-            RomaTheme { RomaRoot(section, { section = it }, settingsPage, { settingsPage = it }, audio) }
+            RomaTheme { RomaRoot(section, { section = it }, settingsPage, { settingsPage = it }, audio, radio) }
         }
     }
 }

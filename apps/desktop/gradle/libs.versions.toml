@@ -9,6 +9,11 @@ junit = "4.13.2"
 jna = "5.19.1"
 zxing = "3.5.4"
 org-json = "20261213"
+# Must match meshtastic.lock.json (android.version); tests/test_desktop.py checks it.
+meshtastic-protobufs = "2.8.3"
+jserialcomm = "2.11.4"
+bluez-dbus = "0.3.5"
+dbus-java = "5.2.0"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
@@ -20,6 +25,10 @@ jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 zxing-javase = { module = "com.google.zxing:javase", version.ref = "zxing" }
 org-json = { module = "org.json:json", version.ref = "org-json" }
+meshtastic-protobufs = { module = "org.meshtastic:protobufs", version.ref = "meshtastic-protobufs" }
+jserialcomm = { module = "com.fazecast:jSerialComm", version.ref = "jserialcomm" }
+bluez-dbus = { module = "com.github.hypfvieh:bluez-dbus", version.ref = "bluez-dbus" }
+dbus-java-unixsocket = { module = "com.github.hypfvieh:dbus-java-transport-native-unixsocket", version.ref = "dbus-java" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

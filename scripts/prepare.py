@@ -423,7 +423,8 @@ DESKTOP_CORE_TESTS = ("model/IdentityAnnouncementTest.kt", "model/AuthenticatedP
 # Roma's own Android overlay files that are plain JVM code, shared unchanged with desktop.
 ANDROID_OVERLAY = ROOT / "apps/android/overlay/app/src"
 DESKTOP_SHARED = ("main/java/org/roma/messenger/audio/AudioEnvelope.kt", "main/java/org/roma/messenger/audio/AudioModels.kt",
-                  "test/java/org/roma/messenger/audio/AudioEnvelopeTest.kt")
+                  "test/java/org/roma/messenger/audio/AudioEnvelopeTest.kt",
+                  "main/java/org/roma/messenger/radio/RadioModels.kt", "test/java/org/roma/messenger/radio/RadioCodecTest.kt")
 # The Android archive test runs against the desktop archive port; only its Robolectric runner is dropped.
 ROBOLECTRIC_RUNNER = ("import org.junit.runner.RunWith\nimport org.robolectric.RobolectricTestRunner\nimport org.robolectric.annotation.Config\n",
                       "@RunWith(RobolectricTestRunner::class)\n@Config(sdk=[28], manifest=Config.NONE)\n")

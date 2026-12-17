@@ -34,6 +34,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.roma.desktop.audio.AudioModel
 import org.roma.desktop.audio.AudioPane
+import org.roma.desktop.radio.RadioPane
+import org.roma.desktop.radio.RadioSession
 
 /** WhatsApp Desktop-style layout, as on the Mac: a left rail with Ajustes apart at the bottom. */
 @Composable
@@ -41,7 +43,9 @@ fun RomaRoot(
     section: RomaSection, onSelect: (RomaSection) -> Unit,
     settingsPage: SettingsPage, onSettingsPage: (SettingsPage) -> Unit,
     audio: AudioModel,
+    radio: RadioSession,
 ) {
+    fun openRadio(thread: String?) { radio.requestedThread = thread; onSelect(RomaSection.RADIO) }
     val c = LocalRoma.current
     Row(Modifier.fillMaxSize().background(c.background)) {
         SideRail(section, onSelect)
@@ -49,10 +53,10 @@ fun RomaRoot(
         Box(Modifier.weight(1f).fillMaxHeight()) {
             when (section) {
                 RomaSection.CHATS -> ComingSoon(section, "desktop_chats_soon")
-                RomaSection.CHANNELS -> ComingSoon(section, "desktop_channels_soon")
-                RomaSection.RADIO -> ComingSoon(section, "desktop_radio_soon")
+                RomaSection.CHANNELS -> ChannelsPane(radio, ::openRadio)
+                RomaSection.RADIO -> RadioPane(radio)
                 RomaSection.AUDIO -> AudioPane(audio) { onSettingsPage(SettingsPage.AUDIO); onSelect(RomaSection.SETTINGS) }
-                RomaSection.SETTINGS -> SettingsPane(settingsPage, onSettingsPage, audio)
+                RomaSection.SETTINGS -> SettingsPane(settingsPage, onSettingsPage, audio, radio) { openRadio(null) }
             }
         }
     }

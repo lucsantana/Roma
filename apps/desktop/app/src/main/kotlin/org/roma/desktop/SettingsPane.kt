@@ -33,16 +33,19 @@ import com.bitchat.android.protocol.MessageType
 import org.roma.desktop.audio.AudioModel
 import org.roma.desktop.audio.AudioSettings
 import org.roma.desktop.generated.RomaIcons
+import org.roma.desktop.radio.RadioSession
+import org.roma.desktop.radio.RadioSettings
 
 /** Every setting in one place, WhatsApp Desktop style: categories on the left, the chosen one on the right. */
 enum class SettingsPage(val title: String, val subtitle: String, val icon: () -> ImageVector) {
+    RADIO("Rádio", "Conexão LoRa e histórico", { RomaIcons.lora }),
     AUDIO("Áudio", "Dispositivos, chave, VOX e histórico", { RomaIcons.audio }),
     PRIVACY("Privacidade", "Tor e dados neste computador", { RomaIcons.lock }),
     ABOUT("Sobre", "Versão e atalhos", { RomaIcons.info }),
 }
 
 @Composable
-fun SettingsPane(page: SettingsPage, onPage: (SettingsPage) -> Unit, audio: AudioModel) {
+fun SettingsPane(page: SettingsPage, onPage: (SettingsPage) -> Unit, audio: AudioModel, radio: RadioSession, onOpenRadio: () -> Unit) {
     val c = LocalRoma.current
     Row(Modifier.fillMaxSize()) {
         Column(Modifier.width(300.dp).fillMaxHeight().background(c.background)) {
@@ -69,6 +72,7 @@ fun SettingsPane(page: SettingsPage, onPage: (SettingsPage) -> Unit, audio: Audi
             Column(Modifier.widthIn(max = 720.dp)) {
                 RomaLargeTitle(page.title)
                 when (page) {
+                    SettingsPage.RADIO -> RadioSettings(radio, onOpenRadio)
                     SettingsPage.AUDIO -> AudioSettings(audio)
                     SettingsPage.PRIVACY -> PrivacySettings()
                     SettingsPage.ABOUT -> AboutSettings()

@@ -14,6 +14,10 @@ dependencies {
     implementation(libs.zxing.core)
     implementation(libs.zxing.javase)
     implementation(libs.org.json)
+    implementation(libs.meshtastic.protobufs)
+    implementation(libs.jserialcomm)
+    implementation(libs.bluez.dbus)
+    implementation(libs.dbus.java.unixsocket)
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
     implementation(libs.kotlinx.coroutines.swing)
@@ -49,7 +53,7 @@ val buildNative by tasks.registering(Exec::class) {
 val nativeResources = layout.buildDirectory.dir("native/resources")
 val collectNative by tasks.registering(Sync::class) {
     dependsOn(buildNative)
-    from(nativeBuild) { include("**/*roma_audio.dll", "**/libroma_audio.so", "**/libroma_audio.dylib") }
+    from(nativeBuild) { include("**/*roma_audio.dll", "**/*roma_ble.dll", "**/libroma_audio.so", "**/libroma_audio.dylib") }
     eachFile { path = "$resourceFolder/$name" }
     includeEmptyDirs = false
     into(nativeResources)
