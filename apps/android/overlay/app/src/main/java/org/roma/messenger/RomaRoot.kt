@@ -2,186 +2,224 @@
 package org.roma.messenger
 
 import androidx.activity.compose.BackHandler
-import org.roma.messenger.audio.AudioPane
-import org.roma.messenger.radio.MeshtasticViewModel
-import org.roma.messenger.radio.MeshtasticPane
-import androidx.lifecycle.viewmodel.compose.viewModel as radioViewModel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Chat
-import androidx.compose.material.icons.outlined.*
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import com.bitchat.android.ui.theme.DarkBitchatColorScheme
-import com.bitchat.android.ui.theme.LightBitchatColorScheme
-import com.bitchat.android.ui.theme.ThemePreference
-import com.bitchat.android.ui.theme.ThemePreferenceManager
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bitchat.android.R
+import com.bitchat.android.geohash.ChannelID
+import com.bitchat.android.geohash.LocationChannelManager
 import com.bitchat.android.ui.ChatViewModel
+import com.bitchat.android.ui.LocationChannelsSheet
+import com.bitchat.android.ui.theme.DarkBitchatColorScheme
+import com.bitchat.android.ui.theme.LightBitchatColorScheme
+import com.bitchat.android.ui.theme.ThemePreference
+import com.bitchat.android.ui.theme.ThemePreferenceManager
+import org.roma.messenger.audio.AudioPane
+import org.roma.messenger.audio.AudioViewModel
+import org.roma.messenger.radio.MeshtasticPane
+import org.roma.messenger.radio.MeshtasticViewModel
 import java.text.DateFormat
+import java.util.Calendar
 import java.util.Date
 
-private enum class RomaNetwork { ROMA, BITCHAT, MESHTASTIC, AUDIO }
+/** WhatsApp-style sections. Network labels stay on rows; tabs group tasks, not identities. */
+enum class RomaTab(val title: Int, val icon: Int, val selectedIcon: Int) {
+    CHATS(R.string.roma_tab_chats, R.drawable.roma_ic_chats, R.drawable.roma_ic_chats_selected),
+    CHANNELS(R.string.roma_tab_channels, R.drawable.roma_ic_channels, R.drawable.roma_ic_channels_selected),
+    RADIO(R.string.roma_tab_radio, R.drawable.roma_ic_radio, R.drawable.roma_ic_radio_selected),
+    AUDIO(R.string.roma_tab_audio, R.drawable.roma_ic_audio, R.drawable.roma_ic_audio_selected),
+    SETTINGS(R.string.roma_tab_settings, R.drawable.roma_ic_settings, R.drawable.roma_ic_settings_selected),
+}
+
+private enum class RomaInboxFilter { ALL, UNREAD, BLUETOOTH, LORA }
+
+private data class RomaInboxEntry(
+    val key: String, val name: String, val preview: String, val network: String, val unread: Int,
+    val online: Boolean, val time: Long, val radio: Boolean, val open: () -> Unit,
+)
 
 /** Presentation only; the activity retains the existing mesh and view model. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RomaRoot(viewModel: ChatViewModel, content: @Composable () -> Unit) {
-    val radio: MeshtasticViewModel = radioViewModel()
-    var network by rememberSaveable { mutableStateOf(RomaNetwork.ROMA) }
+    val radio: MeshtasticViewModel = viewModel()
+    val audio: AudioViewModel = viewModel()
+    val context = LocalContext.current
+    var tab by rememberSaveable { mutableStateOf(RomaTab.CHATS) }
     var workspace by rememberSaveable { mutableStateOf(false) }
     var returnToInbox by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    var unreadOnly by rememberSaveable { mutableStateOf(false) }
+    var filter by rememberSaveable { mutableStateOf(RomaInboxFilter.ALL) }
     var showPeople by rememberSaveable { mutableStateOf(false) }
+    var showLocationChannels by rememberSaveable { mutableStateOf(false) }
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val peers by viewModel.connectedPeers.collectAsStateWithLifecycle()
     val names by viewModel.peerNicknames.collectAsStateWithLifecycle()
     val activeSheet by viewModel.privateChatSheetPeer.collectAsStateWithLifecycle()
     val selectedPeer by viewModel.selectedPrivateChatPeer.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     val theme by ThemePreferenceManager.themeFlow.collectAsStateWithLifecycle()
     val dark = theme == ThemePreference.Dark || (theme == ThemePreference.System && isSystemInDarkTheme())
     val colors = if (dark) DarkBitchatColorScheme else LightBitchatColorScheme
+    val roma = if (dark) RomaPalette.dark else RomaPalette.light
+    val locations = remember { LocationChannelManager.getInstance(context) }
+
     fun openConversation(id: String) {
-        showPeople = false
-        returnToInbox = true
-        workspace = true
+        showPeople = false; returnToInbox = true; workspace = true
         viewModel.showPrivateChatSheet(id)
     }
+    fun openRadioThread(id: String) { radio.requestedThread = id; tab = RomaTab.RADIO }
     LaunchedEffect(activeSheet, selectedPeer) {
         if (activeSheet != null || selectedPeer != null) workspace = true
         else if (returnToInbox) { workspace = false; returnToInbox = false }
     }
     BackHandler(workspace && activeSheet == null && selectedPeer == null) { workspace = false }
+    BackHandler(!workspace && tab != RomaTab.CHATS) { tab = RomaTab.CHATS }
+
+    val unreadChats = conversations.count { it.unreadCount > 0 } + radio.threads.count { it.unread }
 
     MaterialTheme(colorScheme = colors, typography = Typography()) {
-        Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
-            if (workspace) {
-                Row(Modifier.fillMaxWidth().background(colors.surface).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { workspace = false; returnToInbox = false }) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.roma_back))
-                    }
-                    Text("Bitchat", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.weight(1f))
-                    Text(stringResource(R.string.roma_network_space), style = MaterialTheme.typography.labelMedium,
-                        color = colors.onSurfaceVariant, modifier = Modifier.padding(end = 12.dp))
-                }
-                Box(Modifier.weight(1f).fillMaxWidth()) { content() }
-            } else {
-                Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 12.dp, top = 18.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(when (network) { RomaNetwork.ROMA -> "ROMA"; RomaNetwork.BITCHAT -> "Bitchat"; RomaNetwork.MESHTASTIC -> "Meshtastic"; RomaNetwork.AUDIO -> stringResource(R.string.roma_audio_title) },
-                            style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                        Text(stringResource(when (network) { RomaNetwork.ROMA -> R.string.roma_all_networks; RomaNetwork.BITCHAT -> R.string.roma_bluetooth_network; RomaNetwork.MESHTASTIC -> R.string.roma_lora_network; RomaNetwork.AUDIO -> R.string.roma_audio_subtitle }),
-                            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                    }
-                    IconButton(onClick = { ThemePreferenceManager.set(context, if (dark) ThemePreference.Light else ThemePreference.Dark) }) {
-                        Icon(if (dark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, stringResource(if (dark) R.string.roma_light_theme else R.string.roma_dark_theme))
-                    }
-                    if (network == RomaNetwork.ROMA || network == RomaNetwork.BITCHAT) FilledTonalIconButton(onClick = { showPeople = true }, shape = CircleShape) {
-                        Icon(Icons.Outlined.Edit, stringResource(R.string.roma_new_conversation))
-                    }
-                }
-                if (network == RomaNetwork.AUDIO) {
-                    Box(Modifier.weight(1f)) { AudioPane() }
-                } else if (network == RomaNetwork.MESHTASTIC) {
-                    Box(Modifier.weight(1f)) { MeshtasticPane(radio) }
-                } else {
-                    OutlinedTextField(value = query, onValueChange = { query = it }, placeholder = { Text(stringResource(R.string.roma_search)) },
-                        leadingIcon = { Icon(Icons.Outlined.Search, null) },
-                        trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Close, stringResource(R.string.roma_clear_search)) } },
-                        singleLine = true, shape = RoundedCornerShape(18.dp),
-                        colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = Color.Transparent, unfocusedContainerColor = colors.surfaceVariant, focusedContainerColor = colors.surfaceVariant),
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp))
-                    Row(Modifier.padding(horizontal = 20.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(!unreadOnly, { unreadOnly = false }, label = { Text(stringResource(R.string.roma_all)) })
-                        FilterChip(unreadOnly, { unreadOnly = true }, label = { Text(stringResource(R.string.roma_unread)) })
-                    }
-                    val visible = conversations.filter {
-                        (!unreadOnly || it.unreadCount > 0) && (query.isBlank() || it.displayName.contains(query.trim(), true) || it.latestMessagePreview.contains(query.trim(), true))
-                    }
-                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
-                        item {
-                            Surface(onClick = { showPeople = true }, shape = RoundedCornerShape(18.dp), color = colors.surface,
-                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp).fillMaxWidth()) {
-                                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Outlined.Bluetooth, null, tint = colors.primary)
-                                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                        Text(stringResource(R.string.roma_nearby), fontWeight = FontWeight.SemiBold)
-                                        Text(stringResource(R.string.roma_nearby_count, peers.size), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                                    }
-                                    Icon(Icons.Outlined.ChevronRight, null, tint = colors.onSurfaceVariant)
+        CompositionLocalProvider(LocalRomaColors provides roma, LocalContentColor provides roma.text) {
+            Box(Modifier.fillMaxSize().background(roma.background)) {
+                Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                    if (workspace) {
+                        Row(Modifier.fillMaxWidth().background(roma.surface).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button) { workspace = false; returnToInbox = false }
+                                .heightIn(min = 48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RomaGlyph(R.drawable.roma_ic_back, size = 20.dp, tint = roma.accent)
+                                Text(stringResource(tab.title), color = roma.accent)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Text("Bitchat", style = MaterialTheme.typography.labelLarge, color = roma.muted, modifier = Modifier.padding(end = 12.dp))
+                        }
+                        Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+                    } else {
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            when (tab) {
+                                RomaTab.CHATS -> ChatsTab(
+                                    query = query, onQuery = { query = it }, filter = filter, onFilter = { filter = it }, unreadChats = unreadChats,
+                                    nearbyCount = peers.size, onNearby = { showPeople = true },
+                                    entries = buildList {
+                                        val text = query.trim()
+                                        fun matches(name: String, preview: String) = text.isEmpty() || name.contains(text, true) || preview.contains(text, true)
+                                        if (filter != RomaInboxFilter.LORA) conversations.filter { (filter != RomaInboxFilter.UNREAD || it.unreadCount > 0) && matches(it.displayName, it.latestMessagePreview) }
+                                            .forEach { c -> add(RomaInboxEntry("b:${c.conversationID}", c.displayName, c.latestMessagePreview, "Bluetooth", c.unreadCount, c.isConnected, c.latestMessageAt, false) { openConversation(c.conversationID) }) }
+                                        if (filter != RomaInboxFilter.BLUETOOTH) radio.threads.filter { (filter != RomaInboxFilter.UNREAD || it.unread) && matches(it.name, it.last.text) }
+                                            .forEach { t -> add(RomaInboxEntry("m:${t.id}", t.name, t.last.text, "LoRa", if (t.unread) 1 else 0, false, t.last.time, true) { openRadioThread(t.id) }) }
+                                    }.sortedByDescending { it.time },
+                                )
+                                RomaTab.CHANNELS -> ChannelsTab(
+                                    radio = radio,
+                                    onMesh = { locations.select(ChannelID.Mesh); returnToInbox = false; workspace = true },
+                                    onLocation = { showLocationChannels = true },
+                                    onRadioChannel = { openRadioThread("c:$it") },
+                                    onOpenRadio = { tab = RomaTab.RADIO },
+                                )
+                                RomaTab.RADIO -> Column(Modifier.fillMaxSize()) {
+                                    RomaLargeTitle(stringResource(R.string.roma_tab_radio))
+                                    Box(Modifier.weight(1f)) { MeshtasticPane(radio) }
                                 }
-                            }
-                        }
-                        if (network == RomaNetwork.BITCHAT) item {
-                            TextButton(onClick = { workspace = true; returnToInbox = false }, modifier = Modifier.padding(horizontal = 16.dp)) {
-                                Icon(Icons.Outlined.Forum, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
-                                Text(stringResource(R.string.roma_open_bitchat))
-                            }
-                        }
-                        item { Text(stringResource(R.string.roma_conversations), Modifier.padding(horizontal = 22.dp, vertical = 16.dp), style = MaterialTheme.typography.titleSmall, color = colors.onSurfaceVariant) }
-                        if (network == RomaNetwork.ROMA) {
-                            items(radio.threads.filter { (!unreadOnly || it.unread) && (query.isBlank() || it.name.contains(query, true) || it.last.text.contains(query, true)) }, key = { "meshtastic:${it.id}" }) { thread ->
-                                Row(Modifier.fillMaxWidth().clickable { radio.requestedThread = thread.id; network = RomaNetwork.MESHTASTIC }.padding(horizontal = 22.dp, vertical = 14.dp)) {
-                                    Column { Text(thread.name, fontWeight = FontWeight.SemiBold); Text(thread.last.text, maxLines = 1, color = colors.onSurfaceVariant); Text("Meshtastic", color = colors.primary, style = MaterialTheme.typography.labelSmall) }
+                                RomaTab.AUDIO -> Column(Modifier.fillMaxSize()) {
+                                    RomaLargeTitle(stringResource(R.string.roma_tab_audio))
+                                    Box(Modifier.weight(1f)) { AudioPane(audio) }
                                 }
+                                RomaTab.SETTINGS -> RomaSettings(viewModel, radio, audio) { tab = RomaTab.RADIO }
                             }
                         }
-                        if (visible.isEmpty() && (network != RomaNetwork.ROMA || radio.threads.isEmpty())) item {
-                            Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(Icons.AutoMirrored.Outlined.Chat, null, Modifier.size(42.dp), tint = colors.primary)
-                                Spacer(Modifier.height(16.dp))
-                                Text(stringResource(if (query.isNotBlank() || unreadOnly) R.string.roma_no_results else R.string.roma_no_chats), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Spacer(Modifier.height(8.dp))
-                                Text(stringResource(if (query.isNotBlank() || unreadOnly) R.string.roma_try_search else R.string.roma_start_nearby), color = colors.onSurfaceVariant)
-                                if (query.isBlank() && !unreadOnly) TextButton(onClick = { showPeople = true }) { Text(stringResource(R.string.roma_new_conversation)) }
-                            }
+                        RomaTabBar(tab, unreadChats) { destination ->
+                            if (tab == destination && destination == RomaTab.CHATS) { query = ""; filter = RomaInboxFilter.ALL }
+                            tab = destination; workspace = false; returnToInbox = false
                         }
-                        items(visible, key = { it.conversationID }) { conversation ->
-                            RomaConversationRow(conversation.displayName, conversation.latestMessagePreview, conversation.unreadCount, conversation.isConnected,
-                                DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(conversation.latestMessageAt))) { openConversation(conversation.conversationID) }
-                        }
+                    }
+                }
+                if (!workspace && tab == RomaTab.CHATS) {
+                    val label = stringResource(R.string.roma_new_conversation)
+                    Box(
+                        Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 18.dp, bottom = 92.dp).size(58.dp)
+                            .shadow(8.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).background(roma.accent)
+                            .clickable(role = Role.Button) { showPeople = true }.semantics { contentDescription = label },
+                        contentAlignment = Alignment.Center
+                    ) { RomaGlyph(R.drawable.roma_ic_new_chat, size = 26.dp, tint = roma.onAccent) }
+                }
+            }
+            if (showPeople) ModalBottomSheet(onDismissRequest = { showPeople = false }, containerColor = roma.surface) {
+                Text(stringResource(R.string.roma_new_conversation), Modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = roma.text)
+                Text(stringResource(R.string.roma_nearby_hint), Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = roma.muted)
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
+                    if (peers.isEmpty()) item { Text(stringResource(R.string.roma_no_peers), Modifier.padding(24.dp), color = roma.muted) }
+                    items(peers, key = { it }) { id ->
+                        RomaConversationRow(names[id] ?: stringResource(R.string.roma_person), stringResource(R.string.roma_available), "Bluetooth", 0, true, null, false) { openConversation(id) }
                     }
                 }
             }
-            HorizontalDivider(color = colors.outlineVariant)
-            NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp) {
-                RomaNetwork.entries.forEach { destination ->
-                    NavigationBarItem(selected = network == destination,
-                        onClick = { network = destination; workspace = false; returnToInbox = false; query = ""; unreadOnly = false },
-                        icon = { Icon(when (destination) { RomaNetwork.ROMA -> Icons.AutoMirrored.Outlined.Chat; RomaNetwork.BITCHAT -> Icons.Outlined.Bluetooth; RomaNetwork.MESHTASTIC -> Icons.Outlined.CellTower; RomaNetwork.AUDIO -> Icons.Outlined.GraphicEq }, null) },
-                        label = { Text(when (destination) { RomaNetwork.ROMA -> "ROMA"; RomaNetwork.BITCHAT -> "Bitchat"; RomaNetwork.MESHTASTIC -> "Meshtastic"; RomaNetwork.AUDIO -> stringResource(R.string.roma_audio_title) }) },
-                        colors = NavigationBarItemDefaults.colors(selectedIconColor = colors.primary, selectedTextColor = colors.primary, indicatorColor = colors.primary.copy(alpha = .10f)))
-                }
-            }
+            if (showLocationChannels) LocationChannelsSheet(
+                isPresented = true,
+                onDismiss = {
+                    showLocationChannels = false
+                    if (locations.selectedChannel.value != ChannelID.Mesh) { returnToInbox = false; workspace = true }
+                },
+                onLocationNotesClick = { showLocationChannels = false; returnToInbox = false; workspace = true },
+                viewModel = viewModel,
+            )
         }
-        if (showPeople) ModalBottomSheet(onDismissRequest = { showPeople = false }, containerColor = colors.surface) {
-            Text(stringResource(R.string.roma_new_conversation), Modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text(stringResource(R.string.roma_nearby_hint), Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = colors.onSurfaceVariant)
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-                if (peers.isEmpty()) item { Text(stringResource(R.string.roma_no_peers), Modifier.padding(24.dp), color = colors.onSurfaceVariant) }
-                items(peers, key = { it }) { id ->
-                    RomaConversationRow(names[id] ?: stringResource(R.string.roma_person), stringResource(R.string.roma_available), 0, true, "") { openConversation(id) }
+    }
+}
+
+@Composable
+private fun RomaTabBar(selected: RomaTab, unreadChats: Int, onSelect: (RomaTab) -> Unit) {
+    val c = LocalRomaColors.current
+    Column(Modifier.fillMaxWidth().background(c.surface).navigationBarsPadding()) {
+        HorizontalDivider(color = c.divider)
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp)) {
+            RomaTab.entries.forEach { destination ->
+                val on = selected == destination
+                val title = stringResource(destination.title)
+                val unreadLabel = stringResource(R.string.roma_unread)
+                Column(
+                    Modifier.weight(1f).clickable(role = Role.Tab) { onSelect(destination) }
+                        .semantics { this.selected = on; if (destination == RomaTab.CHATS && unreadChats > 0) contentDescription = "$title, $unreadChats $unreadLabel" }
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box {
+                        Box(Modifier.size(60.dp, 32.dp).background(if (on) c.outgoing else androidx.compose.ui.graphics.Color.Transparent, CircleShape), contentAlignment = Alignment.Center) {
+                            RomaGlyph(if (on) destination.selectedIcon else destination.icon, size = 24.dp, tint = if (on) c.accent else c.muted)
+                        }
+                        if (destination == RomaTab.CHATS && unreadChats > 0) {
+                            Text(if (unreadChats > 99) "99+" else "$unreadChats", Modifier.align(Alignment.TopEnd).offset(x = (-6).dp, y = (-3).dp)
+                                .background(c.accent, CircleShape).padding(horizontal = 5.dp).defaultMinSize(minWidth = 18.dp),
+                                style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = c.onAccent)
+                        }
+                    }
+                    Text(title, style = MaterialTheme.typography.labelMedium, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = if (on) c.accent else c.muted,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -189,25 +227,116 @@ fun RomaRoot(viewModel: ChatViewModel, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun RomaConversationRow(name: String, preview: String, unread: Int, online: Boolean, time: String, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
-            Surface(shape = CircleShape, color = colors.primary.copy(alpha = .12f), modifier = Modifier.fillMaxSize()) {
-                Box(contentAlignment = Alignment.Center) { Text(name.take(1).uppercase(), fontWeight = FontWeight.Bold, color = colors.primary, style = MaterialTheme.typography.titleLarge) }
+private fun ChatsTab(
+    query: String, onQuery: (String) -> Unit, filter: RomaInboxFilter, onFilter: (RomaInboxFilter) -> Unit, unreadChats: Int,
+    nearbyCount: Int, onNearby: () -> Unit, entries: List<RomaInboxEntry>,
+) {
+    val c = LocalRomaColors.current
+    Column(Modifier.fillMaxSize()) {
+        RomaLargeTitle(stringResource(R.string.roma_tab_chats))
+        Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().heightIn(min = 44.dp).background(c.surfaceVariant, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            RomaGlyph(R.drawable.roma_ic_search, size = 20.dp, tint = c.muted)
+            Box(Modifier.weight(1f)) {
+                if (query.isEmpty()) Text(stringResource(R.string.roma_search), color = c.muted)
+                BasicTextField(query, onQuery, singleLine = true, textStyle = TextStyle(color = c.text, fontSize = MaterialTheme.typography.bodyLarge.fontSize),
+                    cursorBrush = SolidColor(c.accent), modifier = Modifier.fillMaxWidth())
             }
-            if (online) Box(Modifier.align(Alignment.BottomEnd).size(12.dp).background(colors.surface, CircleShape).padding(2.dp).background(colors.primary, CircleShape))
+            if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) {
+                RomaGlyph(R.drawable.roma_ic_clear, size = 20.dp, tint = c.muted, description = stringResource(R.string.roma_clear_search))
+            }
         }
-        Column(Modifier.weight(1f).padding(start = 14.dp, end = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(name, fontWeight = if (unread > 0) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(preview, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("Bitchat", style = MaterialTheme.typography.labelSmall, color = colors.primary,
-                modifier = Modifier.background(colors.primary.copy(alpha = .08f), RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
+        RomaChipRow {
+            RomaChip(stringResource(R.string.roma_all), filter == RomaInboxFilter.ALL) { onFilter(RomaInboxFilter.ALL) }
+            RomaChip(stringResource(R.string.roma_unread), filter == RomaInboxFilter.UNREAD, badge = unreadChats) { onFilter(RomaInboxFilter.UNREAD) }
+            RomaChip(stringResource(R.string.roma_filter_bluetooth), filter == RomaInboxFilter.BLUETOOTH) { onFilter(RomaInboxFilter.BLUETOOTH) }
+            RomaChip(stringResource(R.string.roma_filter_lora), filter == RomaInboxFilter.LORA) { onFilter(RomaInboxFilter.LORA) }
         }
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(time, style = MaterialTheme.typography.labelSmall, color = if (unread > 0) colors.primary else colors.onSurfaceVariant)
-            if (unread > 0) Badge(containerColor = colors.primary, contentColor = colors.surface) { Text(if (unread > 99) "99+" else unread.toString()) }
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 96.dp)) {
+            if (filter != RomaInboxFilter.LORA) item(key = "nearby") {
+                Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onNearby).padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Box(Modifier.size(50.dp).background(c.outgoing, CircleShape), contentAlignment = Alignment.Center) {
+                        RomaGlyph(R.drawable.roma_ic_bluetooth, tint = c.accent)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.roma_nearby_people), fontWeight = FontWeight.SemiBold, color = c.text)
+                        Text(stringResource(R.string.roma_nearby_available, nearbyCount), style = MaterialTheme.typography.bodyMedium, color = c.muted)
+                    }
+                    RomaGlyph(R.drawable.roma_ic_forward, size = 14.dp, tint = c.muted)
+                }
+                HorizontalDivider(Modifier.padding(start = 84.dp), color = c.divider)
+            }
+            if (entries.isEmpty()) item(key = "empty") {
+                val searching = query.isNotBlank() || filter != RomaInboxFilter.ALL
+                Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    RomaGlyph(R.drawable.roma_ic_chats, size = 44.dp, tint = c.accent)
+                    Text(stringResource(if (searching) R.string.roma_no_results else R.string.roma_no_chats), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = c.text)
+                    Text(stringResource(if (searching) R.string.roma_try_search else R.string.roma_start_nearby), color = c.muted)
+                    if (!searching) TextButton(onClick = onNearby) { Text(stringResource(R.string.roma_new_conversation), color = c.accent, fontWeight = FontWeight.SemiBold) }
+                }
+            }
+            items(entries, key = { it.key }) { entry ->
+                RomaConversationRow(entry.name, entry.preview, entry.network, entry.unread, entry.online, entry.time, entry.radio, entry.open)
+            }
         }
     }
-    HorizontalDivider(Modifier.padding(start = 86.dp, end = 20.dp), color = colors.outlineVariant)
+}
+
+@Composable
+private fun RomaConversationRow(name: String, preview: String, network: String, unread: Int, online: Boolean, time: Long?, radio: Boolean, onClick: () -> Unit) {
+    val c = LocalRomaColors.current
+    val yesterday = stringResource(R.string.roma_yesterday)
+    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            RomaAvatar(name, online = online, muted = radio)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, Modifier.weight(1f), fontWeight = if (unread > 0) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = c.text)
+                    if (time != null) Text(relativeTime(time, yesterday), style = MaterialTheme.typography.labelMedium, color = if (unread > 0) c.accent else c.muted)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RomaNetworkTag(network)
+                    Text(preview, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (unread > 0) Text(if (unread > 99) "99+" else "$unread", Modifier.background(c.accent, CircleShape).padding(horizontal = 6.dp).defaultMinSize(minWidth = 20.dp),
+                        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = c.onAccent)
+                }
+            }
+        }
+        HorizontalDivider(Modifier.padding(start = 84.dp), color = c.divider)
+    }
+}
+
+private fun relativeTime(time: Long, yesterday: String): String {
+    val now = Calendar.getInstance(); val then = Calendar.getInstance().apply { timeInMillis = time }
+    val sameDay = now.get(Calendar.YEAR) == then.get(Calendar.YEAR) && now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR)
+    if (sameDay) return DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(time))
+    now.add(Calendar.DAY_OF_YEAR, -1)
+    if (now.get(Calendar.YEAR) == then.get(Calendar.YEAR) && now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR)) return yesterday
+    return DateFormat.getDateInstance(DateFormat.SHORT).format(Date(time))
+}
+
+@Composable
+private fun ChannelsTab(radio: MeshtasticViewModel, onMesh: () -> Unit, onLocation: () -> Unit, onRadioChannel: (Int) -> Unit, onOpenRadio: () -> Unit) {
+    val c = LocalRomaColors.current
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        RomaLargeTitle(stringResource(R.string.roma_tab_channels))
+        Text(stringResource(R.string.roma_channels_hint), Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodyMedium, color = c.muted)
+        RomaSectionHeader(stringResource(R.string.roma_channels_bluetooth))
+        RomaCard {
+            RomaRow("#mesh", icon = R.drawable.roma_ic_channels, subtitle = stringResource(R.string.roma_channel_mesh_subtitle), chevron = true, onClick = onMesh)
+            RomaRowDivider()
+            RomaRow(stringResource(R.string.roma_channel_location), icon = R.drawable.roma_ic_location, subtitle = stringResource(R.string.roma_channel_location_subtitle), chevron = true, onClick = onLocation)
+        }
+        RomaSectionHeader(stringResource(R.string.roma_channels_lora))
+        RomaCard {
+            val ids = radio.channels.keys.sorted()
+            if (radio.ready && ids.isNotEmpty()) ids.forEachIndexed { index, id ->
+                RomaRow(radio.channels[id] ?: "$id", icon = R.drawable.roma_ic_lora, subtitle = stringResource(R.string.roma_channel_lora_index, id), chevron = true) { onRadioChannel(id) }
+                if (index < ids.lastIndex) RomaRowDivider()
+            } else {
+                RomaRow(stringResource(R.string.roma_settings_radio_open), icon = R.drawable.roma_ic_lora, subtitle = stringResource(R.string.roma_channels_lora_empty), chevron = true, onClick = onOpenRadio)
+            }
+        }
+    }
 }

@@ -3,18 +3,24 @@ import BitFoundation
 import Combine
 import SwiftUI
 
-private func romaText(_ key: String) -> String {
-    NSLocalizedString(key, tableName: "Roma", bundle: .main, comment: "")
+/// WhatsApp-style sections. Network labels stay on rows; tabs group tasks, not identities.
+enum RomaTab: String, CaseIterable {
+    case chats, channels, radio, audio, settings
+    var title: String { romaText("roma_tab_\(rawValue)") }
+    var icon: RomaIcon {
+        switch self { case .chats: return .chats; case .channels: return .channels; case .radio: return .radio; case .audio: return .audio; case .settings: return .settings }
+    }
+    var selectedIcon: RomaIcon {
+        switch self { case .chats: return .chats_selected; case .channels: return .channels_selected; case .radio: return .radio_selected; case .audio: return .audio_selected; case .settings: return .settings_selected }
+    }
 }
 
-private enum RomaNetwork: String, CaseIterable {
-    case roma = "ROMA", bitchat = "Bitchat", meshtastic = "Meshtastic", audio = "Áudio"
-    var icon: String {
-        switch self { case .roma: return "bubble.left.and.bubble.right"; case .bitchat: return "antenna.radiowaves.left.and.right"; case .meshtastic: return "radio"; case .audio: return "waveform" }
-    }
-    var subtitle: String {
-        switch self { case .roma: return "roma_all_networks"; case .bitchat: return "roma_bluetooth_network"; case .meshtastic: return "roma_lora_network"; case .audio: return "roma_audio_subtitle" }
-    }
+private enum RomaInboxFilter: Hashable { case all, unread, bluetooth, lora }
+
+private enum RomaInboxEntry: Identifiable {
+    case bitchat(RomaInboxRow), radio(RadioThread)
+    var id: String { switch self { case .bitchat(let row): return "b:" + row.id; case .radio(let thread): return "m:" + thread.id } }
+    var date: Date { switch self { case .bitchat(let row): return row.date; case .radio(let thread): return thread.last.date } }
 }
 
 private struct RomaInboxRow: Identifiable {
@@ -82,16 +88,20 @@ private final class RomaInboxModel: ObservableObject {
 @MainActor
 struct RomaRootView<Content: View>: View {
     @StateObject private var radio = MeshtasticSession()
+    @StateObject private var audio = AudioSession()
     @StateObject private var inbox: RomaInboxModel
     @EnvironmentObject private var peers: PeerListModel
     @EnvironmentObject private var conversation: PrivateConversationModel
+    @EnvironmentObject private var appChrome: AppChromeModel
+    @EnvironmentObject private var locationChannels: LocationChannelsModel
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("romaDarkAppearance") private var darkAppearance = false
-    @State private var network = RomaNetwork.roma
+    @AppStorage("romaAppearanceMode") private var appearanceMode = ""
+    @State private var tab = RomaTab.chats
     @State private var workspace = false
     @State private var returnToInbox = false
     @State private var query = ""
-    @State private var unreadOnly = false
+    @State private var filter = RomaInboxFilter.all
     @State private var showPeople = false
     @State private var pendingPeer: PeerID?
     private let content: Content
@@ -104,55 +114,65 @@ struct RomaRootView<Content: View>: View {
     private var accent: Color { RomaPalette.accent(colorScheme) }
     private var background: Color { RomaPalette.background(colorScheme) }
     private var surface: Color { RomaPalette.surface(colorScheme) }
+    private var muted: Color { RomaPalette.muted(colorScheme) }
     private var nearby: [MeshPeerRow] { peers.meshRows.filter { !$0.isMe && !$0.isBlocked && ($0.isConnected || $0.isReachable) } }
-    private var visibleRows: [RomaInboxRow] {
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return inbox.rows.filter { row in
-            (!unreadOnly || row.unread) && (text.isEmpty || row.name.localizedCaseInsensitiveContains(text) || row.preview.localizedCaseInsensitiveContains(text))
+    private var preferredScheme: ColorScheme? {
+        switch appearanceMode {
+        case "system": return nil
+        case "dark": return .dark
+        case "light": return .light
+        default: return darkAppearance ? .dark : .light
         }
+    }
+    private var unreadChats: Int { inbox.rows.filter(\.unread).count + radio.threads.filter(\.unread).count }
+    private var entries: [RomaInboxEntry] {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        func matches(_ name: String, _ preview: String) -> Bool {
+            text.isEmpty || name.localizedCaseInsensitiveContains(text) || preview.localizedCaseInsensitiveContains(text)
+        }
+        var result: [RomaInboxEntry] = []
+        if filter != .lora {
+            result += inbox.rows.filter { (filter != .unread || $0.unread) && matches($0.name, $0.preview) }.map(RomaInboxEntry.bitchat)
+        }
+        if filter != .bluetooth {
+            result += radio.threads.filter { (filter != .unread || $0.unread) && matches($0.name, $0.last.text) }.map(RomaInboxEntry.radio)
+        }
+        return result.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if workspace {
-                HStack {
-                    Button { workspace = false; returnToInbox = false } label: {
-                        Label(romaText("roma_back"), systemImage: "chevron.left")
-                    }
-                    Spacer()
-                    Text("Bitchat").font(.headline)
+        ZStack(alignment: .bottomTrailing) {
+            VStack(spacing: 0) {
+                if workspace {
+                    workspaceHeader
+                    content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Group {
+                        switch tab {
+                        case .chats: chatsView
+                        case .channels: channelsView
+                        case .radio: radioView
+                        case .audio: audioView
+                        case .settings:
+                            RomaSettingsView(radio: radio, audio: audio) { tab = .radio }
+                        }
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    tabBar
                 }
-                .padding(.horizontal, 20).padding(.vertical, 12).background(surface)
-                content.frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                header
-                if network == .audio { AudioPane() }
-                else if network == .meshtastic { MeshtasticPane(radio: radio) }
-                else { inboxContent }
             }
-            Divider()
-            HStack(spacing: 0) {
-                ForEach(RomaNetwork.allCases, id: \.self) { destination in
-                    Button {
-                        network = destination; workspace = false; returnToInbox = false
-                        query = ""; unreadOnly = false
-                    } label: {
-                        VStack(spacing: 5) {
-                            Image(systemName: destination.icon).font(.system(size: 22, weight: .medium))
-                                .frame(width: 64, height: 32)
-                                .background(network == destination ? accent.opacity(0.10) : .clear, in: Capsule())
-                            Text(destination.rawValue).font(.caption.weight(network == destination ? .semibold : .regular))
-                        }.foregroundStyle(network == destination ? accent : .secondary)
-                            .frame(maxWidth: .infinity).padding(.vertical, 8)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(network == destination ? .isSelected : [])
+            if !workspace && tab == .chats {
+                Button { showPeople = true } label: {
+                    RomaGlyph(.new_chat, size: 26).foregroundStyle(RomaPalette.onAccent(colorScheme))
+                        .frame(width: 58, height: 58)
+                        .background(accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .shadow(color: accent.opacity(0.3), radius: 10, y: 4)
                 }
-            }.background(surface)
+                .accessibilityLabel(romaText("roma_new_conversation"))
+                .padding(.trailing, 18).padding(.bottom, 92)
+            }
         }
-        .background(background).tint(accent)
-        .preferredColorScheme(darkAppearance ? .dark : .light)
+        .background(background.ignoresSafeArea()).tint(accent)
+        .preferredColorScheme(preferredScheme)
         .onChange(of: conversation.selectedPeerID) { peer in
             if peer != nil { workspace = true }
             else if returnToInbox { workspace = false; returnToInbox = false }
@@ -162,120 +182,229 @@ struct RomaRootView<Content: View>: View {
         }) { peopleSheet }
     }
 
-    private var header: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(network.rawValue).font(.largeTitle.bold())
-                Text(romaText(network.subtitle)).font(.subheadline).foregroundStyle(.secondary)
+    // MARK: Chrome
+
+    private var workspaceHeader: some View {
+        HStack(spacing: 4) {
+            Button { workspace = false; returnToInbox = false } label: {
+                HStack(spacing: 2) { RomaGlyph(.back, size: 20); Text(tab.title) }.frame(minHeight: 44)
             }
-            Spacer(minLength: 12)
-            Button { darkAppearance.toggle() } label: {
-                Image(systemName: darkAppearance ? "sun.max" : "moon")
-                    .font(.title3).frame(width: 44, height: 44)
-            }.buttonStyle(.plain).accessibilityLabel(romaText(darkAppearance ? "roma_light_theme" : "roma_dark_theme"))
-            if network == .roma || network == .bitchat {
-                Button { showPeople = true } label: {
-                    Image(systemName: "square.and.pencil").font(.title3)
-                        .frame(width: 46, height: 46).background(accent.opacity(0.10), in: Circle())
-                }.accessibilityLabel(romaText("roma_new_conversation"))
-            }
-        }.padding(.horizontal, 22).padding(.top, 18).padding(.bottom, 18)
+            Spacer()
+            Text("Bitchat").font(.subheadline.weight(.semibold)).foregroundStyle(muted)
+        }
+        .padding(.horizontal, 12).background(surface)
     }
 
-    private var inboxContent: some View {
+    private var tabBar: some View {
+        HStack(spacing: 0) {
+            ForEach(RomaTab.allCases, id: \.self) { destination in
+                let on = tab == destination
+                Button {
+                    if tab == destination, destination == .chats { query = ""; filter = .all }
+                    tab = destination; workspace = false; returnToInbox = false
+                } label: {
+                    VStack(spacing: 4) {
+                        RomaGlyph(on ? destination.selectedIcon : destination.icon, size: 24)
+                            .frame(width: 60, height: 32)
+                            .background(on ? RomaPalette.outgoing(colorScheme) : .clear, in: Capsule())
+                            .overlay(alignment: .topTrailing) {
+                                if destination == .chats && unreadChats > 0 {
+                                    Text(unreadChats > 99 ? "99+" : "\(unreadChats)").font(.caption2.weight(.bold))
+                                        .foregroundStyle(RomaPalette.onAccent(colorScheme))
+                                        .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
+                                        .background(accent, in: Capsule()).offset(x: -6, y: -3)
+                                }
+                            }
+                        Text(destination.title).font(.caption.weight(on ? .bold : .medium))
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .foregroundStyle(on ? accent : muted)
+                    .frame(maxWidth: .infinity).padding(.top, 8).padding(.bottom, 4).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(destination == .chats && unreadChats > 0 ? "\(destination.title), \(unreadChats) \(romaText("roma_unread"))" : destination.title)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .background(surface.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { Rectangle().fill(RomaPalette.divider(colorScheme)).frame(height: 1) }
+    }
+
+    // MARK: Conversas
+
+    private var chatsView: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(romaText("roma_search"), text: $query).textFieldStyle(.plain)
-                if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .accessibilityLabel(romaText("roma_clear_search")) }
-            }.padding(15).background(accent.opacity(0.055), in: RoundedRectangle(cornerRadius: 18))
-                .padding(.horizontal, 20)
-            HStack(spacing: 8) {
-                filter(romaText("roma_all"), selected: !unreadOnly) { unreadOnly = false }
-                filter(romaText("roma_unread"), selected: unreadOnly) { unreadOnly = true }
+            HStack {
+                Text(romaText("roma_tab_chats")).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
-            }.padding(.horizontal, 20).padding(.vertical, 12)
+            }.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 8)
+            HStack(spacing: 10) {
+                RomaGlyph(.search, size: 20).foregroundStyle(muted)
+                TextField(romaText("roma_search"), text: $query).textFieldStyle(.plain)
+                if !query.isEmpty {
+                    Button { query = "" } label: { RomaGlyph(.clear, size: 20).foregroundStyle(muted) }
+                        .accessibilityLabel(romaText("roma_clear_search"))
+                }
+            }
+            .padding(.horizontal, 14).frame(minHeight: 44)
+            .background(RomaPalette.surfaceVariant(colorScheme), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.horizontal, 16)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    RomaChip(title: romaText("roma_all"), selected: filter == .all) { filter = .all }
+                    RomaChip(title: romaText("roma_unread"), selected: filter == .unread, badge: unreadChats) { filter = .unread }
+                    RomaChip(title: romaText("roma_filter_bluetooth"), selected: filter == .bluetooth) { filter = .bluetooth }
+                    RomaChip(title: romaText("roma_filter_lora"), selected: filter == .lora) { filter = .lora }
+                }.padding(.horizontal, 16).padding(.vertical, 10)
+            }
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    Button { showPeople = true } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "antenna.radiowaves.left.and.right").foregroundStyle(accent)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(romaText("roma_nearby")).font(.subheadline.weight(.semibold))
-                                Text(String(format: romaText("roma_nearby_count"), nearby.count)).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                        }.padding(16).background(surface, in: RoundedRectangle(cornerRadius: 18))
-                    }.buttonStyle(.plain).padding(.horizontal, 20)
-                    if network == .bitchat {
-                        Button { workspace = true; returnToInbox = false } label: {
-                            Label(romaText("roma_open_bitchat"), systemImage: "number")
-                                .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading).padding(20)
-                        }
+                    if filter != .lora {
+                        Button { showPeople = true } label: {
+                            HStack(spacing: 14) {
+                                RomaGlyph(.bluetooth, size: 22).foregroundStyle(accent)
+                                    .frame(width: 50, height: 50).background(RomaPalette.outgoing(colorScheme), in: Circle())
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(romaText("roma_nearby_people")).font(.body.weight(.semibold))
+                                    Text(String(format: romaText("roma_nearby_available"), nearby.count)).font(.subheadline).foregroundStyle(muted)
+                                }
+                                Spacer()
+                                RomaGlyph(.forward, size: 14).foregroundStyle(muted)
+                            }.padding(.horizontal, 20).padding(.vertical, 10).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                        RomaRowDivider(inset: 84)
                     }
-                    Text(romaText("roma_conversations")).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22).padding(.vertical, 18)
-                    if network == .roma {
-                        ForEach(radio.threads.filter { (!unreadOnly || $0.unread) && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.last.text.localizedCaseInsensitiveContains(query)) }) { thread in
-                            Button { radio.requestedThread = thread.id; network = .meshtastic } label: {
-                                HStack {
-                                    Image(systemName: "radio").foregroundStyle(accent)
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(thread.name).fontWeight(thread.unread ? .bold : .semibold)
-                                        Text(thread.last.text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                                        Text("Meshtastic").font(.caption2).foregroundStyle(accent)
-                                    }
-                                    Spacer()
-                                }.padding(.horizontal, 22).padding(.vertical, 12)
+                    let rows = entries
+                    if rows.isEmpty { emptyInbox }
+                    ForEach(rows) { entry in
+                        switch entry {
+                        case .bitchat(let row):
+                            Button { open(row.peerID) } label: {
+                                conversationRow(name: row.name, preview: row.preview, network: "Bluetooth", unread: row.unread ? 1 : 0, online: row.online, date: row.date, radio: false)
+                            }.buttonStyle(.plain)
+                        case .radio(let thread):
+                            Button { openRadioThread(thread.id) } label: {
+                                conversationRow(name: thread.name, preview: thread.last.text, network: "LoRa", unread: thread.unread ? 1 : 0, online: false, date: thread.last.date, radio: true)
                             }.buttonStyle(.plain)
                         }
                     }
-                    if visibleRows.isEmpty && (network != .roma || radio.threads.isEmpty) { emptyInbox }
-                    ForEach(visibleRows) { row in
-                        Button { open(row.peerID) } label: {
-                            conversationRow(name: row.name, preview: row.preview, unread: row.unread, online: row.online, date: row.date)
-                        }.buttonStyle(.plain)
-                    }
-                }.padding(.bottom, 16)
+                }.padding(.bottom, 96)
             }
         }
     }
 
-    private func filter(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(.subheadline.weight(selected ? .semibold : .regular))
-                .padding(.horizontal, 15).padding(.vertical, 8)
-                .foregroundStyle(selected ? accent : .secondary)
-                .background(selected ? accent.opacity(0.12) : surface, in: Capsule())
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
     private var emptyInbox: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 40)).foregroundStyle(accent)
-            Text(romaText(query.isEmpty && !unreadOnly ? "roma_no_chats" : "roma_no_results")).font(.headline)
-            Text(romaText(query.isEmpty && !unreadOnly ? "roma_start_nearby" : "roma_try_search"))
-                .foregroundStyle(.secondary).multilineTextAlignment(.center)
-            if query.isEmpty && !unreadOnly { Button(romaText("roma_new_conversation")) { showPeople = true } }
+        let searching = !query.isEmpty || filter != .all
+        return VStack(spacing: 12) {
+            RomaGlyph(.chats, size: 44).foregroundStyle(accent)
+            Text(romaText(searching ? "roma_no_results" : "roma_no_chats")).font(.headline)
+            Text(romaText(searching ? "roma_try_search" : "roma_start_nearby")).foregroundStyle(muted).multilineTextAlignment(.center)
+            if !searching { Button(romaText("roma_new_conversation")) { showPeople = true }.font(.body.weight(.semibold)) }
         }.padding(32).frame(maxWidth: .infinity)
     }
+
+    private func conversationRow(name: String, preview: String, network: String, unread: Int, online: Bool, date: Date?, radio: Bool) -> some View {
+        HStack(spacing: 14) {
+            RomaAvatar(name: name, online: online, muted: radio)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(name).font(.body.weight(unread > 0 ? .bold : .semibold)).lineLimit(1)
+                    Spacer(minLength: 8)
+                    if let date { Text(Self.relative(date)).font(.caption).foregroundStyle(unread > 0 ? accent : muted) }
+                }
+                HStack(spacing: 6) {
+                    RomaNetworkTag(title: network)
+                    Text(preview).font(.subheadline).foregroundStyle(muted).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if unread > 0 {
+                        Circle().fill(accent).frame(width: 12, height: 12).accessibilityLabel(romaText("roma_unread"))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 20).padding(.vertical, 10).contentShape(Rectangle())
+        .overlay(alignment: .bottom) { RomaRowDivider(inset: 84) }
+        .accessibilityElement(children: .combine)
+    }
+
+    private static func relative(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return date.formatted(date: .omitted, time: .shortened) }
+        if calendar.isDateInYesterday(date) { return romaText("roma_yesterday") }
+        return date.formatted(.dateTime.day().month(.twoDigits))
+    }
+
+    // MARK: Canais
+
+    private var channelsView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                RomaLargeTitle(title: romaText("roma_tab_channels"))
+                Text(romaText("roma_channels_hint")).font(.subheadline).foregroundStyle(muted).padding(.horizontal, 20)
+                RomaSectionHeader(title: romaText("roma_channels_bluetooth"))
+                RomaCard {
+                    RomaRow(icon: .channels, title: "#mesh", subtitle: romaText("roma_channel_mesh_subtitle"), chevron: true, action: {
+                        locationChannels.select(.mesh); returnToInbox = false; workspace = true
+                    })
+                    RomaRowDivider()
+                    RomaRow(icon: .location, title: romaText("roma_channel_location"), subtitle: romaText("roma_channel_location_subtitle"), chevron: true, action: {
+                        returnToInbox = false; workspace = true; appChrome.isLocationChannelsSheetPresented = true
+                    })
+                }
+                RomaSectionHeader(title: romaText("roma_channels_lora"))
+                RomaCard {
+                    if radio.ready && !radio.channels.isEmpty {
+                        let ids = radio.channels.keys.sorted()
+                        ForEach(ids, id: \.self) { id in
+                            RomaRow(icon: .lora, title: radio.channels[id] ?? "\(id)", subtitle: String(format: romaText("roma_channel_lora_index"), Int(id)), chevron: true, action: {
+                                openRadioThread("c:\(id)")
+                            })
+                            if id != ids.last { RomaRowDivider() }
+                        }
+                    } else {
+                        RomaRow(icon: .lora, title: romaText("roma_settings_radio_open"), subtitle: romaText("roma_channels_lora_empty"), chevron: true, action: {
+                            tab = .radio
+                        })
+                    }
+                }
+            }.padding(.bottom, 24)
+        }
+    }
+
+    // MARK: Rádio (LoRa) e Áudio
+
+    private var radioView: some View {
+        VStack(spacing: 0) {
+            RomaLargeTitle(title: romaText("roma_tab_radio"))
+            MeshtasticPane(radio: radio)
+        }
+    }
+
+    private var audioView: some View {
+        VStack(spacing: 0) {
+            RomaLargeTitle(title: romaText("roma_tab_audio"))
+            AudioPane(audio: audio)
+        }
+    }
+
+    // MARK: Pessoas por perto
 
     private var peopleSheet: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(romaText("roma_nearby_hint")).foregroundStyle(.secondary).padding(24)
-                    if nearby.isEmpty { Text(romaText("roma_no_peers")).foregroundStyle(.secondary).padding(24) }
+                    Text(romaText("roma_nearby_hint")).foregroundStyle(muted).padding(20)
+                    if nearby.isEmpty { Text(romaText("roma_no_peers")).foregroundStyle(muted).padding(.horizontal, 20) }
                     ForEach(nearby) { peer in
                         Button { open(peer.peerID) } label: {
-                            conversationRow(name: peer.displayName, preview: romaText("roma_available"), unread: peer.hasUnread, online: true, date: nil)
+                            conversationRow(name: peer.displayName, preview: romaText("roma_available"), network: "Bluetooth",
+                                            unread: peer.hasUnread ? 1 : 0, online: true, date: nil, radio: false)
                         }.buttonStyle(.plain)
                     }
                 }
-            }.background(background).navigationTitle(romaText("roma_new_conversation"))
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button(romaText("roma_done")) { showPeople = false } } }
+            }
+            .background(background).navigationTitle(romaText("roma_new_conversation"))
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(romaText("roma_done")) { showPeople = false } } }
         }.tint(accent)
     }
 
@@ -290,26 +419,8 @@ struct RomaRootView<Content: View>: View {
         conversation.openConversation(for: peer)
     }
 
-    private func conversationRow(name: String, preview: String, unread: Bool, online: Bool, date: Date?) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                Text(String(name.prefix(1)).uppercased()).font(.title3.bold()).foregroundStyle(accent)
-                    .frame(width: 52, height: 52).background(accent.opacity(0.12), in: Circle())
-                    .overlay(alignment: .bottomTrailing) {
-                        if online { Circle().fill(accent).frame(width: 10, height: 10).padding(2).background(surface, in: Circle()) }
-                    }
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(name).font(.body.weight(unread ? .bold : .semibold)).lineLimit(1)
-                    Text(preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                    Text("Bitchat").font(.caption2.weight(.medium)).foregroundStyle(accent)
-                        .padding(.horizontal, 6).padding(.vertical, 2).background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .trailing, spacing: 12) {
-                    if let date { Text(date, style: .time).font(.caption2).foregroundStyle(unread ? accent : .secondary) }
-                    if unread { Circle().fill(accent).frame(width: 10, height: 10).accessibilityLabel(romaText("roma_unread")) }
-                }
-            }.padding(.horizontal, 20).padding(.vertical, 14).contentShape(Rectangle())
-            Divider().padding(.leading, 86).padding(.trailing, 20)
-        }
+    private func openRadioThread(_ id: String) {
+        radio.requestedThread = id
+        tab = .radio
     }
 }

@@ -35,6 +35,8 @@ def configure_palette(tree: Path, platform: str) -> None:
     tokens = json.loads((ROOT / "design/palette.json").read_text())
     if platform == "ios":
         source = "// Generated from design/palette.json by scripts/prepare.py.\nimport SwiftUI\n\nenum RomaPalette {\n"
+        brand = [int(tokens["brand"][i:i+2], 16) / 255 for i in (1, 3, 5)]
+        source += "    static let brand = Color(red: %.6f, green: %.6f, blue: %.6f)\n" % tuple(brand)
         for role in tokens["light"]:
             values = []
             for mode in ("dark", "light"):
@@ -57,6 +59,17 @@ def configure_palette(tree: Path, platform: str) -> None:
         asset.mkdir(parents=True, exist_ok=True)
         (asset / "Contents.json").write_text(json.dumps({"colors": colors, "info": {"author": "xcode", "version": 1}}, indent=2) + "\n")
     else:
+        # Every token is also exposed to Roma's Compose code, mirroring the SwiftUI RomaPalette.
+        kotlin = "// Generated from design/palette.json by scripts/prepare.py.\npackage org.roma.messenger\n\n" \
+                 "import androidx.compose.ui.graphics.Color\n\n" \
+                 "data class RomaColors(\n" + "".join(f"    val {role}: Color,\n" for role in tokens["light"]) + ")\n\n" \
+                 "object RomaPalette {\n    val brand = Color(0xFF%s)\n" % tokens["brand"][1:]
+        for mode in ("light", "dark"):
+            kotlin += f"    val {mode} = RomaColors(\n" + "".join(
+                f"        {role} = Color(0xFF{value[1:]}),\n" for role, value in tokens[mode].items()) + "    )\n"
+        kotlin_path = tree / "app/src/main/java/org/roma/messenger/RomaPalette.kt"
+        kotlin_path.parent.mkdir(parents=True, exist_ok=True)
+        kotlin_path.write_text(kotlin + "}\n")
         for mode, folder in (("light", "values"), ("dark", "values-night")):
             colors = tree / "app/src/main/res" / folder / "roma_launch.xml"
             colors.parent.mkdir(parents=True, exist_ok=True)

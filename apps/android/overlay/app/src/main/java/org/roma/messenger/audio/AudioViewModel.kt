@@ -22,6 +22,7 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
     var draft by mutableStateOf("")
     var vox by mutableStateOf(false)
     var busy by mutableStateOf(false); private set
+    var listening by mutableStateOf(false); private set
     var status by mutableStateOf("Pronto"); private set
     var error by mutableStateOf<String?>(null)
     var progress by mutableFloatStateOf(0f); private set
@@ -102,9 +103,11 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
     fun markRead(kind: String?) {
         visibleKind = kind
         messages = messages.map { entry ->
-            if (entry.kind == kind && entry.unread) entry.copy(unread = false).also { saved -> store { a, e -> a.save(saved, epoch = e) } } else entry
+            if (isVisible(entry.kind) && entry.unread) entry.copy(unread = false).also { saved -> store { a, e -> a.save(saved, epoch = e) } } else entry
         }
     }
+    /** "text" is the unified conversation: encrypted and open messages are shown together. */
+    private fun isVisible(kind: String) = visibleKind == kind || (visibleKind == "text" && kind != "photo")
     private fun append(entry: AudioEntry, pixels: IntArray? = null) {
         if (entry.text == null) gallery = listOf(entry) + gallery else messages = (messages + entry).sortedBy { it.id }
         store { a, e -> a.save(entry, pixels, e) }
@@ -243,7 +246,7 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
                                 if(frame.token == null || seen.add(frame.token)) {
                                     if(seen.size>256) seen.remove(seen.first())
                                     val kind = if(frame.encrypted) "secure" else "open"
-                                    append(AudioEntry(outgoing=false, encrypted=frame.encrypted, text=frame.text, state="Recebida", unread=visibleKind != kind))
+                                    append(AudioEntry(outgoing=false, encrypted=frame.encrypted, text=frame.text, state="Recebida", unread=!isVisible(kind)))
                                     error=null
                                 }
                             }
@@ -264,6 +267,7 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+        listening = busy
     }
     fun stop(outcome: String = "Cancelada") {
         idleJob?.cancel(); idleJob=null; receiveDeadline=null
@@ -280,7 +284,7 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
         generation.incrementAndGet()
         runCatching { recorder?.stop() }; runCatching { player?.pause(); player?.flush() }
         focus?.let { audioManager.abandonAudioFocusRequest(it) }; focus=null
-        busy=false; status="Pronto"; progress=0f
+        busy=false; listening=false; status="Pronto"; progress=0f
     }
     private fun resetMemory() { messages=emptyList(); gallery=emptyList(); receivedImage=null; receivedComplete=false; photo=testImage(); draft=""; sharedKey=""; seen.clear(); vox=false; loadingPages=emptySet() }
     fun clear() {
