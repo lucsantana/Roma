@@ -33,7 +33,10 @@ val configureNative by tasks.registering(Exec::class) {
     inputs.file(nativeSource.file("CMakeLists.txt"))
     outputs.dir(nativeBuild)
     doFirst { environment("JAVA_HOME", javaHome.get()) }
-    commandLine("cmake", "-S", nativeSource.asFile.absolutePath, "-B", nativeBuild.get().asFile.absolutePath, "-DCMAKE_BUILD_TYPE=Release")
+    // The vendored Rattlegram modem only accepts GCC or Clang, so Windows uses Visual Studio's clang-cl.
+    val toolset = if ("windows" in osName) listOf("-T", "ClangCL") else emptyList()
+    commandLine(listOf("cmake", "-S", nativeSource.asFile.absolutePath, "-B", nativeBuild.get().asFile.absolutePath,
+                       "-DCMAKE_BUILD_TYPE=Release") + toolset)
 }
 
 val buildNative by tasks.registering(Exec::class) {

@@ -7,6 +7,7 @@ add_library(roma_audio SHARED AudioJni.cpp roma/RomaAudio.cpp)
 target_include_directories(roma_audio PRIVATE ${JNI_INCLUDE_DIRS})
 target_compile_features(roma_audio PRIVATE cxx_std_17)
 if(MSVC)
+  # clang-cl (see app/build.gradle.kts): MSVC-compatible flags, Clang front end.
   target_compile_definitions(roma_audio PRIVATE _USE_MATH_DEFINES NOMINMAX)
   target_compile_options(roma_audio PRIVATE /O2 /EHsc /utf-8)
   # Ship one self-contained DLL: no Visual C++ redistributable needed on the user's PC.
