@@ -213,6 +213,18 @@ def configure_ios_presentation(tree: Path) -> None:
     replace_exact(formatter, 'remainingStyle.font = isSelf\n', 'remainingStyle.font = isSelf && !bubble\n')
 
 
+def configure_macos(tree: Path) -> None:
+    # The upstream universal project already ships a sandboxed macOS target built from the same sources.
+    # Roma adds only what the desktop radio and audio stations need: USB serial radios and audio input.
+    path = tree / "bitchat/bitchat-macOS.entitlements"
+    data = plistlib.loads(path.read_bytes())
+    for key in ("com.apple.security.device.serial", "com.apple.security.device.audio-input"):
+        if key in data:
+            raise ValueError(f"Upstream macOS entitlements changed: {key}")
+        data[key] = True
+    path.write_bytes(plistlib.dumps(data, sort_keys=False))
+
+
 def configure_ios(tree: Path) -> None:
     foundation = tree / "localPackages/BitFoundation/Package.swift"
     replace_exact(foundation, '.package(path: "../BitLogger")',
@@ -251,6 +263,7 @@ def configure_ios(tree: Path) -> None:
             if key.startswith("NS") and key.endswith("UsageDescription") and isinstance(value, str):
                 data[key] = value.replace("bitchat uses", "ROMA uses").replace("bitchat lets", "ROMA lets")
         path.write_bytes(plistlib.dumps(data, sort_keys=False))
+    configure_macos(tree)
     privacy = tree / "bitchat/App/PrivacyScreen.swift"
     replace_exact(privacy, '        view.backgroundColor = .systemBackground',
                   '        view.backgroundColor = (UIColor(named: "RomaLaunchBackground") ?? .systemBackground).withAlphaComponent(1)')

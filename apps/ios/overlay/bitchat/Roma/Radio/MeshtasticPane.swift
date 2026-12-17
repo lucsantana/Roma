@@ -60,6 +60,9 @@ struct MeshtasticPane: View {
                         }
                     }
                 }
+                #if os(macOS)
+                if !connecting { usbRadios }
+                #endif
                 if !radio.threads.isEmpty {
                     RomaSectionHeader(title: "Conversas no rádio")
                     RomaCard {
@@ -111,6 +114,34 @@ struct MeshtasticPane: View {
             }
         }
     }
+
+    #if os(macOS)
+    /// On a Mac the radio is usually plugged in by USB: always available, no pairing and no Bluetooth range limit.
+    private var usbRadios: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                RomaSectionHeader(title: "Rádios USB")
+                Button { radio.refreshSerialPorts() } label: {
+                    RomaGlyph(.refresh, size: 18).foregroundStyle(RomaPalette.muted(scheme)).frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain).help("Atualizar lista").accessibilityLabel("Atualizar rádios USB").padding(.trailing, 16).padding(.top, 14)
+            }
+            RomaCard {
+                if radio.serialPorts.isEmpty {
+                    RomaRow(icon: .plugs, title: "Nenhum rádio USB encontrado",
+                            subtitle: "Ligue o rádio Meshtastic ao Mac com um cabo de dados USB e toque em atualizar.")
+                } else {
+                    ForEach(radio.serialPorts, id: \.self) { port in
+                        RomaRow(icon: .plugs, title: (port as NSString).lastPathComponent, subtitle: "Clique para conectar por USB", chevron: true,
+                                action: { selected = nil; draft = ""; radio.connectSerial(port) })
+                        if port != radio.serialPorts.last { RomaRowDivider() }
+                    }
+                }
+            }
+        }
+        .onAppear { radio.refreshSerialPorts() }
+    }
+    #endif
 
     private func thread(_ selected: String) -> some View {
         VStack(spacing: 0) {

@@ -142,24 +142,19 @@ struct RomaRootView<Content: View>: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            VStack(spacing: 0) {
-                if workspace {
-                    workspaceHeader
-                    content.frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    Group {
-                        switch tab {
-                        case .chats: chatsView
-                        case .channels: channelsView
-                        case .radio: radioView
-                        case .audio: audioView
-                        case .settings:
-                            RomaSettingsView(radio: radio, audio: audio) { tab = .radio }
-                        }
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    tabBar
-                }
+            #if os(macOS)
+            // Desktop: a WhatsApp Desktop-style rail stays visible, also while a conversation is open.
+            HStack(spacing: 0) {
+                sideRail
+                Rectangle().fill(RomaPalette.divider(colorScheme)).frame(width: 1)
+                VStack(spacing: 0) { mainArea }
             }
+            #else
+            VStack(spacing: 0) {
+                mainArea
+                if !workspace { tabBar }
+            }
+            #endif
             if !workspace && tab == .chats {
                 Button { showPeople = true } label: {
                     RomaGlyph(.new_chat, size: 26).foregroundStyle(RomaPalette.onAccent(colorScheme))
@@ -168,10 +163,13 @@ struct RomaRootView<Content: View>: View {
                         .shadow(color: accent.opacity(0.3), radius: 10, y: 4)
                 }
                 .accessibilityLabel(romaText("roma_new_conversation"))
-                .padding(.trailing, 18).padding(.bottom, 92)
+                .padding(.trailing, 18).padding(.bottom, Self.fabBottom)
             }
         }
         .background(background.ignoresSafeArea()).tint(accent)
+        #if os(macOS)
+        .frame(minWidth: 760, minHeight: 560)
+        #endif
         .preferredColorScheme(preferredScheme)
         .onChange(of: conversation.selectedPeerID) { peer in
             if peer != nil { workspace = true }
@@ -179,7 +177,36 @@ struct RomaRootView<Content: View>: View {
         }
         .sheet(isPresented: $showPeople, onDismiss: {
             if let peer = pendingPeer { pendingPeer = nil; presentConversation(peer) }
-        }) { peopleSheet }
+        }) { peopleSheet.romaSheetFrame() }
+    }
+
+    #if os(macOS)
+    private static let fabBottom: CGFloat = 24
+    #else
+    private static let fabBottom: CGFloat = 92
+    #endif
+
+    @ViewBuilder private var mainArea: some View {
+        if workspace {
+            workspaceHeader
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            Group {
+                switch tab {
+                case .chats: chatsView
+                case .channels: channelsView
+                case .radio: radioView
+                case .audio: audioView
+                case .settings:
+                    RomaSettingsView(radio: radio, audio: audio) { tab = .radio }
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func select(_ destination: RomaTab) {
+        if tab == destination, destination == .chats { query = ""; filter = .all }
+        tab = destination; workspace = false; returnToInbox = false
     }
 
     // MARK: Chrome
@@ -199,10 +226,7 @@ struct RomaRootView<Content: View>: View {
         HStack(spacing: 0) {
             ForEach(RomaTab.allCases, id: \.self) { destination in
                 let on = tab == destination
-                Button {
-                    if tab == destination, destination == .chats { query = ""; filter = .all }
-                    tab = destination; workspace = false; returnToInbox = false
-                } label: {
+                Button { select(destination) } label: {
                     VStack(spacing: 4) {
                         RomaGlyph(on ? destination.selectedIcon : destination.icon, size: 24)
                             .frame(width: 60, height: 32)
@@ -229,6 +253,47 @@ struct RomaRootView<Content: View>: View {
         .background(surface.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Rectangle().fill(RomaPalette.divider(colorScheme)).frame(height: 1) }
     }
+
+    #if os(macOS)
+    /// Same sections, glyphs and badge as the phone tab bar; Ajustes sits apart at the bottom, as on WhatsApp Desktop.
+    private var sideRail: some View {
+        VStack(spacing: 6) {
+            ForEach(RomaTab.allCases.filter { $0 != .settings }, id: \.self) { railButton($0) }
+            Spacer()
+            railButton(.settings)
+        }
+        .padding(.vertical, 12).frame(width: 84)
+        .background(surface.ignoresSafeArea())
+    }
+
+    private func railButton(_ destination: RomaTab) -> some View {
+        let on = tab == destination
+        let shortcut = Character("\((RomaTab.allCases.firstIndex(of: destination) ?? 0) + 1)")
+        return Button { select(destination) } label: {
+            VStack(spacing: 4) {
+                RomaGlyph(on ? destination.selectedIcon : destination.icon, size: 24)
+                    .frame(width: 56, height: 32)
+                    .background(on ? RomaPalette.outgoing(colorScheme) : .clear, in: Capsule())
+                    .overlay(alignment: .topTrailing) {
+                        if destination == .chats && unreadChats > 0 {
+                            Text(unreadChats > 99 ? "99+" : "\(unreadChats)").font(.caption2.weight(.bold))
+                                .foregroundStyle(RomaPalette.onAccent(colorScheme))
+                                .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
+                                .background(accent, in: Capsule()).offset(x: 4, y: -4)
+                        }
+                    }
+                Text(destination.title).font(.caption2.weight(on ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(on ? accent : muted)
+            .frame(width: 76).padding(.vertical, 6).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(KeyEquivalent(shortcut), modifiers: .command)
+        .help(destination.title)
+        .accessibilityLabel(destination == .chats && unreadChats > 0 ? "\(destination.title), \(unreadChats) \(romaText("roma_unread"))" : destination.title)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+    #endif
 
     // MARK: Conversas
 

@@ -38,6 +38,18 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
     private var scanTask: Task<Void, Never>?
     private var archiveKey: String?
     private var archiveHealthy = true
+    /// USB serial radios found on this Mac. Always empty on iPhone.
+    @Published private(set) var serialPorts: [String] = []
+    #if os(macOS)
+    private var serial: MeshtasticSerialLink?
+    #endif
+    private var usingSerial: Bool {
+        #if os(macOS)
+        return serial != nil
+        #else
+        return false
+        #endif
+    }
 
     override init() {
         super.init()
@@ -69,7 +81,7 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
     func scan() {
         guard !Self.panicBlocked else { error = "Limpeza de dados pendente."; return }
         guard central.state == .poweredOn else { error = "Ative e autorize o Bluetooth."; return }
-        guard peripheral == nil else { return }
+        guard peripheral == nil, !usingSerial else { return }
         scanTask?.cancel()
         radios = []; error = nil; scanning = true; state = "Buscando rádios"
         central.scanForPeripherals(withServices: [Self.service], options: nil)
@@ -85,7 +97,50 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         nodes = []; channels = [:]; myNode = 0; hopLimit = 3; radioSettings = ""; error = nil; state = "Conectando"
         central.connect(radio); deadline("A conexão/configuração do rádio expirou.", seconds: 45)
     }
+    #if os(macOS)
+    func refreshSerialPorts() { serialPorts = MeshtasticSerialLink.ports() }
+
+    /// Desktop path: the same Meshtastic client API over a USB cable instead of Bluetooth.
+    func connectSerial(_ path: String) {
+        guard !Self.panicBlocked else { error = "Limpeza de dados pendente."; return }
+        disconnect(); central.stopScan(); scanning = false; radios = []
+        let port = (path as NSString).lastPathComponent
+        radioName = "Meshtastic USB"
+        archiveKey = "roma.mesh.messages.usb.\(port)"
+        guard loadArchive(archiveKey!) else { state = "Desconectado"; return }
+        nodes = []; channels = [:]; myNode = 0; hopLimit = 3; radioSettings = ""; error = nil; state = "Conectando"
+        let link = MeshtasticSerialLink(path: path, onFrame: { [weak self] bytes in self?.serialFrame(bytes) },
+                                        onClose: { [weak self] in self?.serialClosed() })
+        do {
+            try link.open()
+            serial = link
+            try link.wake()
+            configID = UInt32.random(in: 1...UInt32.max)
+            try link.write(try RadioCodec.config(configID))
+            configSent = true; state = "Carregando configuração"
+            deadline("A conexão/configuração do rádio expirou.", seconds: 45)
+        } catch {
+            link.close(); serial = nil; state = "Desconectado"
+            self.error = "Não foi possível abrir \(port): \(error.localizedDescription)"
+        }
+    }
+
+    private func serialFrame(_ bytes: Foundation.Data) {
+        guard serial != nil else { return }
+        do { apply(try FromRadio(serializedBytes: bytes)) }
+        catch { self.error = "Pacote Meshtastic inválido."; disconnect() }
+    }
+
+    private func serialClosed() {
+        guard serial != nil else { return }
+        disconnect(); error = "Rádio USB desconectado."; refreshSerialPorts()
+    }
+    #endif
+
     func disconnect() {
+        #if os(macOS)
+        serial?.close(); serial = nil
+        #endif
         scanTask?.cancel(); scanTask = nil
         timer?.cancel(); timer = nil; ready = false; scanning = false; configSent = false; reading = false; writing = false
         failPending(); writes = []; input = nil; output = nil; central.stopScan()
@@ -106,8 +161,12 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         while messages.contains(where: { $0.outgoing && $0.from == myNode && $0.packetID == id }) { id = UInt32.random(in: 1...UInt32.max) }
         do {
             let bytes = try RadioCodec.text(text, to: to, channel: channel, id: id, hopLimit: hopLimit)
-            guard let p = peripheral, bytes.count <= p.maximumWriteValueLength(for: .withResponse) else {
-                error = "O limite Bluetooth deste rádio é insuficiente para a mensagem."; return
+            if usingSerial {
+                guard bytes.count <= MeshtasticStreamFramer.maxPayload else { error = "Mensagem grande demais para o rádio."; return }
+            } else {
+                guard let p = peripheral, bytes.count <= p.maximumWriteValueLength(for: .withResponse) else {
+                    error = "O limite Bluetooth deste rádio é insuficiente para a mensagem."; return
+                }
             }
             error = nil
             messages.append(RadioMessage(id: UUID().uuidString, packetID: id, from: myNode, to: to,
@@ -116,6 +175,19 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
                 if let index = messages.firstIndex(where: { $0.packetID == id && $0.outgoing }) { messages[index].status = "Não salvo — não enviado" }
                 return
             }
+            #if os(macOS)
+            if let serial {
+                do {
+                    try serial.write(bytes)
+                    if let index = messages.firstIndex(where: { $0.packetID == id && $0.outgoing }) {
+                        messages[index].status = "Enviado ao rádio — sem confirmação de leitura"; save()
+                    }
+                } catch {
+                    self.error = "Falha ao enviar pelo cabo USB."; disconnect()
+                }
+                return
+            }
+            #endif
             writes.append((bytes, id)); pump()
         } catch { self.error = "Use texto de até 200 bytes UTF‑8 e um canal configurado." }
     }
@@ -158,7 +230,8 @@ final class MeshtasticSession: NSObject, ObservableObject, @preconcurrency CBCen
         if ready { deadline("A leitura Bluetooth expirou.", seconds: 15) }
     }
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        if central.state != .poweredOn { disconnect(); error = "Bluetooth indisponível ou sem permissão." }
+        // A USB radio does not depend on Bluetooth.
+        if central.state != .poweredOn, !usingSerial { disconnect(); error = "Bluetooth indisponível ou sem permissão." }
     }
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
         if !radios.contains(where: { $0.identifier == peripheral.identifier }) { radios.append(peripheral) }
