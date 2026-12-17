@@ -180,11 +180,13 @@ struct RomaRootView<Content: View>: View {
         }) { peopleSheet.romaSheetFrame() }
     }
 
-    #if os(macOS)
-    private static let fabBottom: CGFloat = 24
-    #else
-    private static let fabBottom: CGFloat = 92
-    #endif
+    private static var fabBottom: CGFloat {
+        #if os(macOS)
+        return 24
+        #else
+        return 92
+        #endif
+    }
 
     @ViewBuilder private var mainArea: some View {
         if workspace {
