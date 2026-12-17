@@ -219,7 +219,7 @@ struct RomaRootView<Content: View>: View {
                 HStack(spacing: 2) { RomaGlyph(.back, size: 20); Text(tab.title) }.frame(minHeight: 44)
             }
             Spacer()
-            Text("Bitchat").font(.subheadline.weight(.semibold)).foregroundStyle(muted)
+            Text(verbatim: "Bluetooth").font(.subheadline.weight(.semibold)).foregroundStyle(muted)
         }
         .padding(.horizontal, 12).background(surface)
     }

@@ -7,7 +7,7 @@ The main **ROMA** section is a unified inbox. It aggregates existing private con
 A bottom bar, as in WhatsApp, has five sections on both platforms. A conversation opens full screen and hides the bar; back returns to the section it came from.
 
 - **Conversas / Chats:** one inbox for Bitchat (Bluetooth) and Meshtastic (LoRa) conversations, newest first, with search, filter chips (All, Unread, Bluetooth, LoRa), a "People nearby" shortcut and a floating new-conversation button. Each row carries a network tag. The tab shows the unread count.
-- **Canais / Channels:** open channels: Bitchat `#mesh`, location channels (opens the native channel picker) and, while a radio is connected, its Meshtastic channels.
+- **Canais / Channels:** open channels: Bluetooth mesh `#mesh`, location channels (opens the native channel picker) and, while a radio is connected, its Meshtastic channels.
 - **Rádio / Radio:** LoRa only, with no mode switch so messages get the full height: the Meshtastic connection, radio conversations, channels and nodes.
 - **Áudio / Audio:** described in [audio](audio.md): one conversation with an encryption lock in the composer, a large listen button that also stops transmission, and SSTV images with a gallery. Leaving the tab stops listening and transmission.
 - **Ajustes / Settings:** every setting in one place: nickname and verification code, appearance (automatic/light/dark), language, notification previews (iOS), Bluetooth and internet (mesh bridge, Tor, live voice, relays and location notes on iOS; background service, Tor, live voice and proof of work on Android), LoRa radio, audio key/VOX/storage, people verification, the original about/legend sheet for remaining advanced options, and the panic erase.

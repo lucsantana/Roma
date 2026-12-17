@@ -117,7 +117,7 @@ fun RomaRoot(viewModel: ChatViewModel, content: @Composable () -> Unit) {
                                 Text(stringResource(tab.title), color = roma.accent)
                             }
                             Spacer(Modifier.weight(1f))
-                            Text("Bitchat", style = MaterialTheme.typography.labelLarge, color = roma.muted, modifier = Modifier.padding(end = 12.dp))
+                            Text("Bluetooth", style = MaterialTheme.typography.labelLarge, color = roma.muted, modifier = Modifier.padding(end = 12.dp))
                         }
                         Box(Modifier.weight(1f).fillMaxWidth()) { content() }
                     } else {

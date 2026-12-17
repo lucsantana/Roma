@@ -31,6 +31,90 @@ def replace_exact(path: Path, old: str, new: str, count: int = 1) -> None:
     path.write_text(text.replace(old, new))
 
 
+# Roma's user-facing name. Only text people read is rebranded: bitchat:// links, signing contexts,
+# BLE UUIDs, "bitchat1:" Nostr payloads, storage keys and code identifiers keep the upstream
+# spelling so Roma still talks to Bitchat peers and keeps existing data. See docs/rebrand.md.
+BRAND = "ROMA"
+UPSTREAM_BRAND = re.compile(r"(?:(?<=\\n)|(?<![A-Za-z0-9_./@:]))[Bb]it[Cc]hat[a-z]*(?![A-Za-z0-9_]|://|\.[A-Za-z]|-[a-z]+-)")
+STRING_LITERAL = re.compile(r'"(?:[^"\\\n]|\\.)*"')
+
+
+def rebrand_text(text: str) -> str:
+    """Replace the upstream product name in prose, leaving links, domains and identifiers intact."""
+    return UPSTREAM_BRAND.sub(BRAND, text)
+
+
+def rebrand_literals(path: Path) -> None:
+    """Rebrand only the string literals of a source file that shows them to people."""
+    text = path.read_text()
+    # A literal that is only the name is a URL scheme or identifier, never prose.
+    result = STRING_LITERAL.sub(lambda m: m.group() if m.group().lower() == '"bitchat"' else rebrand_text(m.group()), text)
+    if result == text:
+        raise ValueError(f"Upstream drift in {path.name}: no user-facing product name left to rebrand")
+    path.write_text(result)
+
+
+def rebrand_android(tree: Path) -> None:
+    res = tree / "app/src/main/res"
+    for path in sorted(res.glob("values*/strings.xml")):
+        text = path.read_text()
+        path.write_text(re.sub(r">([^<]*)<", lambda m: ">" + rebrand_text(m.group(1)) + "<", text))
+    replace_exact(res / "values/strings.xml", ">ROMA nearby!<", ">ROMA users nearby!<")
+    replace_exact(res / "values-pt/strings.xml", ">ROMA por perto!<", ">pessoas do ROMA por perto!<")
+    manifest = tree / "app/src/main/AndroidManifest.xml"
+    replace_exact(manifest, 'android:label="Share BitChat"', f'android:label="Share {BRAND}"')
+    code = tree / "app/src/main/java/com/bitchat/android"
+    for name in ("hotspot/HotspotActivity.kt", "onboarding/BluetoothStatusManager.kt",
+                 "onboarding/OnboardingCoordinator.kt", "onboarding/PermissionManager.kt",
+                 "util/UniversalApkManager.kt"):
+        rebrand_literals(code / name)
+    server = code / "hotspot/ApkWebServer.kt"
+    replace_exact(server, '/bitchat.apk"', '/roma.apk"', 2)
+    replace_exact(server, 'filename=\\"bitchat-${appVersion}.apk\\"', 'filename=\\"roma-${appVersion}.apk\\"')
+    for old in ("<title>Download BitChat</title>", "<h1>BitChat</h1>", "📥 Download BitChat",
+                "If you already have BitChat installed"):
+        replace_exact(server, old, old.replace("BitChat", BRAND))
+
+
+def rebrand_ios(tree: Path) -> None:
+    for path in (tree / "bitchat/Localizable.xcstrings", tree / "bitchatShareExtension/Localization/Localizable.xcstrings"):
+        catalog = json.loads(path.read_text())
+
+        def walk(node):
+            if isinstance(node, dict):
+                return {k: (rebrand_text(v) if k == "value" and isinstance(v, str) else walk(v)) for k, v in node.items()}
+            if isinstance(node, list):
+                return [walk(v) for v in node]
+            return node
+        catalog["strings"] = {key: walk(entry) for key, entry in catalog["strings"].items()}
+        if "notification.nearby.title" in catalog["strings"]:
+            nearby = catalog["strings"]["notification.nearby.title"]["localizations"]
+            nearby["en"]["stringUnit"]["value"] = "👥 ROMA users nearby!"
+            for lang in ("pt", "pt-BR"):
+                nearby[lang]["stringUnit"]["value"] = "👥 pessoas do ROMA por perto!"
+        path.write_text(json.dumps(catalog, indent=2, ensure_ascii=False, separators=(",", " : ")) + "\n")
+    views = tree / "bitchat"
+    for name in ("Views/ContentHeaderView.swift", "Views/AppInfoView.swift", "Views/LocationChannelsSheet.swift",
+                 "Views/Components/PanicWipeBlockedBanner.swift", "Services/NotificationService.swift",
+                 "Services/ChannelShare.swift"):
+        rebrand_literals(views / name)
+    # Channel invites must point newcomers to Roma, never to the original application's store page.
+    replace_exact(views / "Services/ChannelShare.swift",
+                  '"https://apps.apple.com/us/app/bitchat-mesh/id6748219622"', '"https://github.com/lucsantana/Roma"')
+    # The built bundle, its menu-bar name (About/Hide/Quit) and the macOS .app are named ROMA.
+    # The Swift module keeps its upstream name so sources and tests compile unchanged.
+    project = tree / "bitchat.xcodeproj/project.pbxproj"
+    replace_exact(project, "\t\t\t\tPRODUCT_NAME = bitchat;\n",
+                  f"\t\t\t\tPRODUCT_MODULE_NAME = bitchat;\n\t\t\t\tPRODUCT_NAME = {BRAND};\n", 4)
+    replace_exact(project, "path = bitchat.app;", f"path = {BRAND}.app;", 2)
+    replace_exact(project, "bitchat.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/bitchat",
+                  f"{BRAND}.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/{BRAND}", 2)
+    replace_exact(project, "bitchat.app/Contents/MacOS/bitchat", f"{BRAND}.app/Contents/MacOS/{BRAND}", 2)
+    schemes = tree / "bitchat.xcodeproj/xcshareddata/xcschemes"
+    replace_exact(schemes / "bitchat (iOS).xcscheme", 'BuildableName = "bitchat.app"', f'BuildableName = "{BRAND}.app"', 5)
+    replace_exact(schemes / "bitchat (macOS).xcscheme", 'BuildableName = "bitchat.app"', f'BuildableName = "{BRAND}.app"', 4)
+
+
 def configure_palette(tree: Path, platform: str) -> None:
     tokens = json.loads((ROOT / "design/palette.json").read_text())
     if platform == "ios":
@@ -165,6 +249,7 @@ def configure_android(tree: Path) -> None:
     download_test = tree / "app/src/test/kotlin/com/bitchat/android/util/ApkDownloadSourceTest.kt"
     replace_exact(download_test, "permissionlesstech/bitchat-android", "lucsantana/Roma", 2)
     replace_exact(download_test, "bitchat-android-universal.apk", "roma-android-universal.apk")
+    rebrand_android(tree)
 
 
 def configure_ios_ble_discovery(tree: Path) -> None:
@@ -177,6 +262,24 @@ def configure_ios_ble_discovery(tree: Path) -> None:
                   '    static let serviceUUID = CBUUID(string: "F47B5E2D-4A9E-4C5A-9B3F-8E1D2C3A4B5C") // mainnet\n'
                   '    #endif\n',
                   '    static let serviceUUID = CBUUID(string: "F47B5E2D-4A9E-4C5A-9B3F-8E1D2C3A4B5C") // mainnet\n')
+
+
+def configure_ios_links(tree: Path) -> None:
+    # Links Roma creates for itself (chat mentions, location channels, notification taps, share handoff)
+    # use roma://, so iOS never hands them to the original Bitchat app when both are installed.
+    # bitchat:// stays registered and accepted for links and QR codes that come from Bitchat peers.
+    app = tree / "bitchat"
+    replace_exact(app / "App/AppRuntime.swift", 'if url.scheme == "bitchat", url.host == "share" {',
+                  'if url.scheme == "roma" || url.scheme == "bitchat", url.host == "share" {')
+    replace_exact(app / "Views/MessageListView.swift", 'guard url.scheme == "bitchat" else { return }',
+                  'guard url.scheme == "roma" || url.scheme == "bitchat" else { return }')
+    replace_exact(app / "Services/NotificationService.swift", '"bitchat://geohash/\\(geohash)"', '"roma://geohash/\\(geohash)"')
+    formatter = app / "ViewModels/ChatMessageFormatter.swift"
+    replace_exact(formatter, 'URL(string: "bitchat://user/', 'URL(string: "roma://user/', 3)
+    replace_exact(formatter, 'URL(string: "bitchat://geohash/', 'URL(string: "roma://geohash/')
+    for name, old in (("Services/NotificationServiceTests.swift", '"bitchat://geohash/87yv"'),
+                      ("Services/NotificationRedactionTests.swift", '"bitchat://geohash/u4pruyd"')):
+        replace_exact(tree / "bitchatTests" / name, old, old.replace("bitchat://", "roma://"))
 
 
 def configure_ios_presentation(tree: Path) -> None:
@@ -239,6 +342,7 @@ def configure_ios(tree: Path) -> None:
     replace_exact(model, '        let recoveryIntent = panicRecoveryOperations.begin()',
                   '        let recoveryIntent = panicRecoveryOperations.begin()\n        AudioSession.stopForPanic()\n        MeshtasticSession.stopForPanic()')
     configure_ios_ble_discovery(tree)
+    configure_ios_links(tree)
     replace_exact(tree / "bitchat/BitchatApp.swift", "            ContentView()",
                   "            RomaRootView(runtime: runtime) { ContentView() }")
     replace_exact(tree / "bitchat/BitchatApp.swift", "private var appThemeRawValue = AppTheme.matrix.rawValue",
@@ -258,12 +362,16 @@ def configure_ios(tree: Path) -> None:
         data["CFBundleDisplayName"] = "ROMA Dev"
         if path.name == "Info.plist" and path.parent.name == "bitchat":
             data["NSPhotoLibraryAddUsageDescription"] = "ROMA saves SSTV images to Photos only when you choose Save to Photos."
+            if data.get("CFBundleURLTypes") != [{"CFBundleURLSchemes": ["bitchat"]}]:
+                raise ValueError("Upstream URL schemes changed")
+            data["CFBundleURLTypes"] = [{"CFBundleURLSchemes": ["roma", "bitchat"]}]
             data["NSMicrophoneUsageDescription"] = "ROMA uses the microphone to receive SSTV images and audio text, record voice notes and use live push-to-talk."
         for key, value in data.items():
             if key.startswith("NS") and key.endswith("UsageDescription") and isinstance(value, str):
-                data[key] = value.replace("bitchat uses", "ROMA uses").replace("bitchat lets", "ROMA lets")
+                data[key] = rebrand_text(value)
         path.write_bytes(plistlib.dumps(data, sort_keys=False))
     configure_macos(tree)
+    rebrand_ios(tree)
     privacy = tree / "bitchat/App/PrivacyScreen.swift"
     replace_exact(privacy, '        view.backgroundColor = .systemBackground',
                   '        view.backgroundColor = (UIColor(named: "RomaLaunchBackground") ?? .systemBackground).withAlphaComponent(1)')

@@ -108,7 +108,7 @@ struct MeshtasticPane: View {
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Conecte um rádio com firmware Meshtastic e aceite o pareamento Bluetooth se solicitado. Para conversar por LoRa, os rádios precisam de configurações compatíveis e antenas adequadas.")
-                    Text("Mensagens individuais exigem PKI Meshtastic; se faltarem chaves, o envio falha. Canais usam a proteção configurada no rádio. Envio ao rádio, ACK da rede e leitura são estados diferentes. Esta integração não faz ponte automática com o Bitchat.")
+                    Text("Mensagens individuais exigem PKI Meshtastic; se faltarem chaves, o envio falha. Canais usam a proteção configurada no rádio. Envio ao rádio, ACK da rede e leitura são estados diferentes. Esta integração não faz ponte automática com as conversas Bluetooth.")
                 }
                 .font(.footnote).foregroundStyle(RomaPalette.muted(scheme)).padding(20)
             }
