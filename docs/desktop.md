@@ -35,6 +35,15 @@ Build: `python3 scripts/prepare.py desktop`, then `./gradlew test :app:run` (or 
 - **Navigation:** the same left rail as the Mac, Ajustes at the bottom, `Ctrl+1`–`Ctrl+5` switch sections. Sections not built yet say which phase brings them. Ajustes warns that Tor is not available on desktop.
 - **CI:** job `Desktop Windows build` (`windows-latest`) uploads `roma-windows-debug` (unsigned per-user MSI, no administrator prompt); `Desktop Linux build` uploads `roma-linux-debug` (.deb). Windows SmartScreen warns about the unsigned installer: *More info › Run anyway*.
 
+## Windows and Linux (phase 3: research notes, not started)
+
+Findings from reading the pinned Bitchat Android `nostr` and `geohash` packages, before any code:
+
+- **Copy unchanged** (pure JVM, needs only `android.util.Log` and an `android.util.Base64` shim): `Bech32`, `NostrCrypto` (adds Tink for XChaCha20), `NostrEvent`, `NostrFilter`, `NostrRequest`, `NostrProofOfWork`, `NostrEventDeduplicator`, `NostrPendingEventQueue`, `NostrLiveSubscriptionPrivacy`, `Geohash`, `LocationChannel`, `LiveLocationPrivacyGate`, `GeohashNostrPrivacyPolicy`. `NostrProtocol` also compiles once `NostrIdentity` and `PoWPreferenceManager` exist (a small `Context`/`SharedPreferences` shim would let `PoWPreferenceManager` copy unchanged).
+- **Port** (bound to Android services, Tor, mesh or UI state): `NostrIdentityBridge` (same HMAC-SHA256 per-geohash derivation, seed and key stored with `DesktopStorageCipher`), `NostrRelayManager` (OkHttp WebSockets, no Tor), `RelayDirectory` (nearest 5 relays from `assets/nostr_relays.csv`, which must be shipped), `GeohashMessageHandler`, the geohash parts of `NostrTransport` and `NostrDirectMessageHandler`, and `NostrEmbeddedBitChat` (needs `MeshPacketUtils.hexStringToByteArray` and `ContactIdentityResolver`).
+- **Interop rules to match the phones:** channel messages are kind 20000 with `g`, `n` and optional `t=teleport` tags, sent to the 5 relays nearest the geohash; presence is kind 20001; subscriptions use `geohashMessages` since 1 h (limit 200) and gift wraps since 48 h on all connected relays (defaults `relay.damus.io`, `relay.primal.net`, `offchain.pub`, `nostr21.com`). Geohash DMs are NIP-17 gift wraps whose content is `bitchat1:` + base64url of a `NOISE_ENCRYPTED` BitchatPacket with no recipient ID, carrying a `PrivateMessagePacket`; delivered and read acks use the same envelope.
+- **Desktop has no GPS:** the location channel is chosen by typing a geohash or place (teleported, as Bitchat marks it). `#mesh` needs the Bluetooth mesh, so it waits for phase 4.
+
 ## Windows and Linux (phase 2: Rádio)
 
 - **Three ways to reach a Meshtastic radio**, chosen in *Conectar rádio* (Rádio, Canais or Ajustes › Rádio):
