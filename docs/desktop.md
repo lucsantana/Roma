@@ -1,6 +1,6 @@
 # Desktop apps
 
-Status: macOS in progress. Windows and Linux: phases 0 (foundation) and 1 (Ajustes and Áudio) in progress; no messaging or radio yet.
+Status: macOS in progress. Windows and Linux: phases 0 to 3 built (foundation, Ajustes and Áudio, Rádio, Conversas and Canais over the internet); not yet tried on a real Windows PC. Bluetooth mesh (phase 4) not started.
 
 ## Decision (2026-12-17)
 
@@ -20,7 +20,7 @@ Decisions: Windows 10 and 11 (x64), unsigned installer for now, direct download 
 | 0. Foundation | `apps/desktop` Compose Desktop project, JVM Bitchat core extracted by `prepare.py`, CI building an MSI and a .deb |
 | 1. Shell, Ajustes, Áudio | Full side rail, centralized Ajustes, Áudio on the shared C++ core with device choice |
 | 2. Rádio | Meshtastic over USB serial (COM ports, `/dev/ttyUSB*`, `/dev/ttyACM*`) and TCP |
-| 3. Conversas and Canais over the internet | Identity, Noise, Nostr, `#mesh`, location channels and DMs on the JVM |
+| 3. Conversas and Canais over the internet | Identity, Nostr, location channels and DMs on the JVM (`#mesh` needs Bluetooth, so it moved to phase 4) |
 | 4. Bluetooth mesh | WinRT central and peripheral (GATT server) through JNI; BlueZ on Linux. Depends on adapter support for the peripheral role |
 | 5. Installer and release | Installer polish, upgrade path, release workflow |
 
@@ -34,6 +34,24 @@ Build: `python3 scripts/prepare.py desktop`, then `./gradlew test :app:run` (or 
 - **Shared design:** the palette (`design/palette.json`), the Phosphor icons (`design/icons/svg`) and the Roma strings (Android `roma.xml`, English and Portuguese) are generated into Kotlin at preparation time, so desktop shows the same colors, glyphs and words as the phones and the Mac. The app icon comes from the Apple app icon with rounded corners.
 - **Navigation:** the same left rail as the Mac, Ajustes at the bottom, `Ctrl+1`–`Ctrl+5` switch sections. Sections not built yet say which phase brings them. Ajustes warns that Tor is not available on desktop.
 - **CI:** job `Desktop Windows build` (`windows-latest`) uploads `roma-windows-debug` (unsigned per-user MSI, no administrator prompt); `Desktop Linux build` uploads `roma-linux-debug` (.deb). Windows SmartScreen warns about the unsigned installer: *More info › Run anyway*.
+
+## Windows and Linux (phase 3: Conversas and Canais over the internet)
+
+Location channels and private conversations over Nostr, on the same relays and wire format as Bitchat Android and iOS, so a desktop user and a phone user in the same channel see each other. No Tor ([#24](https://github.com/lucsantana/Roma/issues/24)): Ajustes › Privacidade says the relays see the computer's IP.
+
+- **Copied unchanged** into `:bitchat-core` by `prepare.py`: `Bech32`, `NostrCrypto` (with Tink for XChaCha20), `NostrEvent`, `NostrFilter`, `NostrRequest`, `NostrProofOfWork`, `NostrEventDeduplicator`, `NostrProtocol`, `NostrEmbeddedBitChat`, `MeshPacketUtils`, `ContactIdentityResolver`, `FavoriteControlMessage`, `Geohash` and `LocationChannel`, plus the upstream `NostrProtocolTest`, `NostrEventDeduplicatorTest` and `Bech32PaddingTest`. `NostrIdentity.kt` is copied with only the Android-bound `NostrIdentityBridge` cut out (preparation fails if upstream moves it). `:android-shims` adds `android.util.Base64`; `PoWPreferenceManager` is a small in-memory port (proof of work off, as the phones' default). The pinned `nostr_relays.csv` ships as a resource.
+- **Ported** in the new `:nostr` module (plain JVM, no Compose): `GeohashIdentities` (the phones' per-geohash key derivation from a 32-byte device seed), `RelayPool` (OkHttp WebSockets, reconnect with the phones' backoff, resubscribe, a small outbox while connecting, client-side filter check and de-duplication), `RelayDirectory` (5 relays nearest the geohash), and `GeohashChat`, a port of `GeohashMessageHandler`, `NostrDirectMessageHandler` and the geohash parts of `NostrTransport`.
+- **Wire format:** channel messages are kind 20000 with `g`, `n` and `t=teleport` (desktop has no GPS, so every channel is visited, as Bitchat marks it), sent to the 5 nearest relays; the channel is read from them for the last hour (200 events) with presence (kind 20001) to count active people. Desktop does not send presence, like a teleported phone. DMs are NIP-17 gift wraps to the peer's per-channel key with `bitchat1:` and a `NOISE_ENCRYPTED` packet without recipient; delivered and read acks use the same envelope (read acks about 3 per second). Gift wraps are read on every connected relay for the last 48 hours.
+- **Storage:** nickname, joined channels, the device seed and the DMs are one sealed AES-256-GCM file (`nostr/state`, key protected by DPAPI on Windows). Channel messages are not stored, as on the phones. A file that cannot be opened is kept and blocks Conversas and Canais until *Apagar conversas e identidades pela internet* in Ajustes › Privacidade, which also gives new identities everywhere.
+- **Screens:** Canais lists the joined location channels; *Entrar em um canal* takes a geohash as the phones show it (`#6gyf4b`) or coordinates with an area size (Quarteirão to Região), and an optional local name. The channel shows people active in the last 5 minutes and the relay count; clicking a name opens a private conversation. Conversas lists the private conversations with unread counts and shows *enviando*, *enviada*, *entregue* and *lida*. Ajustes has a new Perfil page for the nickname.
+- **Not on desktop yet:** `#mesh` and Bluetooth conversations (phase 4), favorites and files over Nostr (they need the mesh's Noise keys), location notes, proof of work, Tor, and the phones' daily refresh of the relay list.
+- **Tests:** `:nostr` runs two desktop clients against a local fake relay: the channel message format and nickname, DMs with delivered and read states, a DM built exactly as Bitchat Android builds it (and its delivered ack back), the sealed state across a restart, the locked file and erase, and reconnect with resubscription. The per-geohash key derivation is checked against independently computed values.
+
+### Windows phase 3 acceptance (pending)
+
+- [ ] A phone with Bitchat or Roma and the PC in the same location channel (PC enters the phone's geohash) see each other's messages; the PC shows as visiting.
+- [ ] A private conversation started from the PC reaches the phone, and the PC shows *entregue* and then *lida*; the phone's answer reaches the PC.
+- [ ] Closing and reopening Roma keeps the nickname, channels and conversations; *apagar* in Ajustes › Privacidade removes them.
 
 ## Windows and Linux (phase 2: Rádio)
 

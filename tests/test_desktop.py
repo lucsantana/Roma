@@ -106,6 +106,38 @@ class DesktopTests(unittest.TestCase):
         cmake = (ROOT / "apps/desktop/native/CMakeLists.txt").read_text()
         self.assertIn("roma_ble", cmake)
 
+    def test_desktop_internet_chat_reuses_bitchat_nostr(self):
+        desktop = ROOT / ".build/desktop"
+        manifest = json.loads((desktop / "roma-build.json").read_text())
+        cache = ROOT / ".upstream" / manifest["upstream"]["cache"]
+        revision = manifest["upstream"]["revision"]
+
+        def upstream(path):
+            return subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=cache)
+
+        core = desktop / "bitchat-core/src/main/java/com/bitchat/android"
+        for name in ("nostr/NostrProtocol.kt", "nostr/NostrEmbeddedBitChat.kt", "nostr/NostrCrypto.kt", "geohash/Geohash.kt"):
+            self.assertTrue((core / name).is_file(), name)
+        tests = desktop / "bitchat-core/src/test/kotlin/com/bitchat/android/nostr"
+        for name in ("NostrProtocolTest.kt", "NostrEventDeduplicatorTest.kt"):
+            self.assertEqual((tests / name).read_bytes(), upstream(f"app/src/test/kotlin/com/bitchat/android/nostr/{name}"), name)
+        self.assertEqual((tests / "Bech32PaddingTest.kt").read_bytes(),
+                         upstream("app/src/test/java/com/bitchat/android/nostr/Bech32PaddingTest.kt"))
+        # Only the Android-bound identity bridge is cut out of NostrIdentity.kt; the rest stays as upstream.
+        identity = (desktop / "bitchat-core/src/patched/kotlin/com/bitchat/android/nostr/NostrIdentity.kt").read_text(encoding="utf-8")
+        self.assertIn("data class NostrIdentity", identity)
+        self.assertNotIn("object NostrIdentityBridge", identity)
+        self.assertNotRegex(identity, r"(?m)^import (android\.(content|bluetooth)|androidx\.)")
+        self.assertEqual((desktop / "nostr/src/main/resources/nostr_relays.csv").read_bytes(),
+                         upstream("app/src/main/assets/nostr_relays.csv"))
+        self.assertIn('":nostr"', (ROOT / "apps/desktop/settings.gradle.kts").read_text())
+        app = ROOT / "apps/desktop/app/src/main/kotlin/org/roma/desktop"
+        self.assertIn("InternetChat.create(", (app / "Main.kt").read_text(encoding="utf-8"))
+        root = (app / "RomaRoot.kt").read_text(encoding="utf-8")
+        self.assertIn("ChatsPane(chat", root)
+        self.assertIn("ChannelsPane(radio, chat", root)
+        self.assertNotIn("ComingSoon", root)
+
     def test_desktop_settings_warn_that_tor_is_off(self):
         text = (ROOT / "apps/desktop/app/src/main/kotlin/org/roma/desktop/RomaStrings.kt").read_text(encoding="utf-8")
         self.assertIn("Tor indisponível no computador", text)

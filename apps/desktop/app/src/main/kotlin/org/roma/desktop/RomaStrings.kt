@@ -7,9 +7,7 @@ import java.util.Locale
 
 /** Desktop-only wording. Everything shared with the phones comes from the Android strings (generated). */
 private val desktopPortuguese = mapOf(
-    "desktop_coming_title" to "Em construção no computador",
-    "desktop_chats_soon" to "Conversas com pessoas próximas e pela internet chegam nas próximas fases.",
-    "desktop_channels_soon" to "#mesh e canais de localização chegam junto com as conversas.",
+    "desktop_channels_soon" to "Chega na fase 4, com o Bluetooth do computador.",
     "desktop_about" to "Sobre",
     "desktop_version" to "Versão",
     "desktop_core" to "Protocolo Bitchat",
@@ -21,9 +19,7 @@ private val desktopPortuguese = mapOf(
 )
 
 private val desktopEnglish = mapOf(
-    "desktop_coming_title" to "Being built for desktop",
-    "desktop_chats_soon" to "Chats with nearby people and over the internet arrive in the next phases.",
-    "desktop_channels_soon" to "#mesh and location channels arrive together with chats.",
+    "desktop_channels_soon" to "Arrives in phase 4, with the computer's Bluetooth.",
     "desktop_about" to "About",
     "desktop_version" to "Version",
     "desktop_core" to "Bitchat protocol",

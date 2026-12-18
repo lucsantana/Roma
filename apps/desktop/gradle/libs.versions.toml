@@ -5,6 +5,8 @@ compose-multiplatform = "1.13.0"
 kotlinx-coroutines = "1.11.0"
 bouncycastle = "1.85"
 gson = "2.14.0"
+tink = "1.23.0"
+okhttp = "5.4.0"
 junit = "4.13.2"
 jna = "5.19.1"
 zxing = "3.5.4"
@@ -20,6 +22,10 @@ kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-c
 kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "kotlinx-coroutines" }
 bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
 gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
+# Plain JVM Tink, same version as Bitchat Android's tink-android (XChaCha20-Poly1305 for NIP-44).
+tink = { module = "com.google.crypto.tink:tink", version.ref = "tink" }
+okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+okhttp-mockwebserver = { module = "com.squareup.okhttp3:mockwebserver3", version.ref = "okhttp" }
 junit = { module = "junit:junit", version.ref = "junit" }
 jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }

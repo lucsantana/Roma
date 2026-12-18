@@ -23,4 +23,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "roma-desktop"
-include(":android-shims", ":bitchat-core", ":app")
+include(":android-shims", ":bitchat-core", ":nostr", ":app")

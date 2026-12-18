@@ -10,6 +10,7 @@ kotlin { jvmToolchain(21) }
 
 dependencies {
     implementation(project(":bitchat-core"))
+    implementation(project(":nostr"))
     implementation(libs.jna.platform)
     implementation(libs.zxing.core)
     implementation(libs.zxing.javase)
