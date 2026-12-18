@@ -414,12 +414,31 @@ DESKTOP_CORE_DIRS = {
     "sync": ("GossipSyncManager.kt",),
 }
 DESKTOP_CORE_FILES = ("util/AppConstants.kt", "util/BinaryEncodingUtils.kt",
-                      "util/ByteArrayExtensions.kt", "util/ByteArrayWrapper.kt")
+                      "util/ByteArrayExtensions.kt", "util/ByteArrayWrapper.kt",
+                      # Phase 3: the Nostr protocol (events, filters, NIP-17 gift wraps, NIP-44, proof of work),
+                      # the `bitchat1:` packet embedding used by geohash DMs, and geohash math.
+                      "nostr/Bech32.kt", "nostr/NostrCrypto.kt", "nostr/NostrEvent.kt", "nostr/NostrFilter.kt",
+                      "nostr/NostrRequest.kt", "nostr/NostrProofOfWork.kt", "nostr/NostrEventDeduplicator.kt",
+                      "nostr/NostrProtocol.kt", "nostr/NostrEmbeddedBitChat.kt",
+                      "mesh/MeshPacketUtils.kt", "services/ContactIdentityResolver.kt", "favorites/FavoriteControlMessage.kt",
+                      "geohash/Geohash.kt", "geohash/LocationChannel.kt")
+# Upstream files used with one documented cut, written to bitchat-core/src/patched (never to src/main/java,
+# which holds only byte-for-byte upstream files). NostrIdentity.kt keeps the NostrIdentity class; its
+# NostrIdentityBridge object needs Android storage and favorites, and desktop ports it (GeohashIdentities).
+NOSTR_IDENTITY = "nostr/NostrIdentity.kt"
+NOSTR_IDENTITY_IMPORTS = ("import android.content.Context\n",
+                          "import com.bitchat.android.favorites.FavoritesPersistenceService\n",
+                          "import com.bitchat.android.identity.SecureIdentityStateManager\n")
+NOSTR_IDENTITY_BRIDGE = ("/**\n * Bridge between Noise and Nostr identities", "// Extension functions for data conversion")
+# The pinned relay coordinates, so desktop picks the same 5 nearest relays for a geohash as the phones.
+NOSTR_RELAYS_ASSET = "app/src/main/assets/nostr_relays.csv"
 # Upstream unit tests for those sources, run unchanged on the desktop JVM.
 DESKTOP_CORE_TESTS = ("model/IdentityAnnouncementTest.kt", "model/AuthenticatedPeerStateTest.kt",
                       "noise/NoiseExternalVectorTest.kt", "noise/NoiseSessionManagerHandshakeTimeoutTest.kt",
                       "noise/NoiseSessionManagerIdentityBindingTest.kt",
-                      "sync/GCSFilterTest.kt", "sync/GCSFilterParameterTest.kt")
+                      "sync/GCSFilterTest.kt", "sync/GCSFilterParameterTest.kt",
+                      "nostr/NostrProtocolTest.kt", "nostr/NostrEventDeduplicatorTest.kt")
+DESKTOP_CORE_JAVA_TESTS = ("nostr/Bech32PaddingTest.kt",)
 # Roma's own Android overlay files that are plain JVM code, shared unchanged with desktop.
 ANDROID_OVERLAY = ROOT / "apps/android/overlay/app/src"
 DESKTOP_SHARED = ("main/java/org/roma/messenger/audio/AudioEnvelope.kt", "main/java/org/roma/messenger/audio/AudioModels.kt",
@@ -457,13 +476,29 @@ def configure_desktop(upstream: Path, tree: Path) -> None:
     for name in DESKTOP_CORE_FILES:
         (core / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source / name, core / name)
-    tests = upstream / "app/src/test/kotlin/com/bitchat/android"
-    for name in DESKTOP_CORE_TESTS:
-        target = tree / "bitchat-core/src/test/kotlin/com/bitchat/android" / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(tests / name, target)
+    for folder, names in (("kotlin", DESKTOP_CORE_TESTS), ("java", DESKTOP_CORE_JAVA_TESTS)):
+        tests = upstream / "app/src/test" / folder / "com/bitchat/android"
+        for name in names:
+            target = tree / "bitchat-core/src/test/kotlin/com/bitchat/android" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(tests / name, target)
+    identity = (source / NOSTR_IDENTITY).read_text(encoding="utf-8")
+    for line in NOSTR_IDENTITY_IMPORTS:
+        if identity.count(line) != 1:
+            raise ValueError(f"Upstream drift in {NOSTR_IDENTITY}: {line.strip()}")
+        identity = identity.replace(line, "")
+    start, end = (identity.find(marker) for marker in NOSTR_IDENTITY_BRIDGE)
+    if start < 0 or end < start or identity.count("object NostrIdentityBridge") != 1 \
+            or not start < identity.find("object NostrIdentityBridge") < end:
+        raise ValueError(f"Upstream drift in {NOSTR_IDENTITY}: NostrIdentityBridge moved")
+    patched = tree / "bitchat-core/src/patched/kotlin/com/bitchat/android" / NOSTR_IDENTITY
+    patched.parent.mkdir(parents=True, exist_ok=True)
+    patched.write_text(identity[:start] + identity[end:], encoding="utf-8")
+    resources = tree / "nostr/src/main/resources"
+    resources.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(upstream / NOSTR_RELAYS_ASSET, resources / "nostr_relays.csv")
     shutil.copy2(upstream / "LICENSE.md", tree / "bitchat-core/LICENSE.md")
-    android_only = [str(path.relative_to(core)) for path in sorted(core.rglob("*.kt"))
+    android_only = [str(path.relative_to(tree)) for path in sorted(core.rglob("*.kt")) + [patched]
                     if re.search(r"^import (android\.(content|bluetooth|net|app)|androidx\.)", path.read_text(encoding="utf-8"), re.M)]
     if android_only:
         raise ValueError(f"Upstream drift: desktop core files now need Android services: {android_only}")

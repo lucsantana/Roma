@@ -3,13 +3,18 @@ plugins {
     alias(libs.plugins.kotlin.jvm)
 }
 
-kotlin { jvmToolchain(21) }
+kotlin {
+    jvmToolchain(21)
+    // Upstream files used with a documented cut (see NOSTR_IDENTITY in scripts/prepare.py).
+    sourceSets.named("main") { kotlin.srcDir("src/patched/kotlin") }
+}
 
 dependencies {
     api(project(":android-shims"))
     api(libs.kotlinx.coroutines.core)
     implementation(libs.bouncycastle.bcprov)
     implementation(libs.gson)
+    implementation(libs.tink)
     testImplementation(libs.junit)
 }
 
