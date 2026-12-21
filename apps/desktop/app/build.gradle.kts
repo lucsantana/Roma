@@ -19,8 +19,10 @@ dependencies {
     implementation(libs.jserialcomm)
     implementation(libs.bluez.dbus)
     implementation(libs.dbus.java.unixsocket)
-    implementation(compose.desktop.currentOs)
-    implementation(compose.material3)
+    // Compose ships one artifact with every desktop OS's binaries; packaging keeps only the target OS's.
+    implementation(libs.compose.ui)
+    implementation(libs.compose.foundation)
+    implementation(libs.compose.material3)
     implementation(libs.kotlinx.coroutines.swing)
     testImplementation(libs.junit)
 }
@@ -34,7 +36,7 @@ val resourceFolder = (if ("windows" in osName) "windows" else if ("mac" in osNam
 val javaHome = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) }
     .map { it.metadata.installationPath.asFile.absolutePath }
 
-val configureNative by tasks.registering(Exec::class) {
+val configureNative = tasks.register<Exec>("configureNative") {
     inputs.file(nativeSource.file("CMakeLists.txt"))
     outputs.dir(nativeBuild)
     doFirst { environment("JAVA_HOME", javaHome.get()) }
@@ -44,7 +46,7 @@ val configureNative by tasks.registering(Exec::class) {
                        "-DCMAKE_BUILD_TYPE=Release") + toolset)
 }
 
-val buildNative by tasks.registering(Exec::class) {
+val buildNative = tasks.register<Exec>("buildNative") {
     dependsOn(configureNative)
     inputs.dir(nativeSource)
     outputs.dir(nativeBuild)
@@ -52,7 +54,7 @@ val buildNative by tasks.registering(Exec::class) {
 }
 
 val nativeResources = layout.buildDirectory.dir("native/resources")
-val collectNative by tasks.registering(Sync::class) {
+val collectNative = tasks.register<Sync>("collectNative") {
     dependsOn(buildNative)
     from(nativeBuild) { include("**/*roma_audio.dll", "**/*roma_ble.dll", "**/libroma_audio.so", "**/libroma_audio.dylib") }
     eachFile { path = "$resourceFolder/$name" }

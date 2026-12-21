@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_ID = "org.roma.messenger.dev"
@@ -21,6 +22,49 @@ APP_ID = "org.roma.messenger.dev"
 
 def git(*args: str, cwd: Path | None = None) -> str:
     return subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()
+
+
+def has_commit(cache: Path, revision: str) -> bool:
+    return subprocess.run(["git", "cat-file", "-e", f"{revision}^{{commit}}"], cwd=cache,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+FETCH_ATTEMPTS = 3
+FETCH_TIMEOUT = 180
+
+
+def fetch_revision(cache: Path, revision: str) -> None:
+    """Fetch one pinned commit, retrying network failures; a stalled transfer is cut off instead of hanging."""
+    env = {**os.environ, "GIT_HTTP_LOW_SPEED_LIMIT": "1000", "GIT_HTTP_LOW_SPEED_TIME": "30", "GIT_TERMINAL_PROMPT": "0"}
+    for attempt in range(1, FETCH_ATTEMPTS + 1):
+        try:
+            subprocess.run(["git", "fetch", "--depth=1", "origin", revision], cwd=cache, env=env,
+                           check=True, timeout=FETCH_TIMEOUT)
+            return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            if attempt == FETCH_ATTEMPTS:
+                raise
+            print(f"Fetching {revision[:12]} failed ({error}); retrying ({attempt + 1}/{FETCH_ATTEMPTS})")
+            time.sleep(5 * attempt)
+
+
+# With --refresh, these survive regeneration: build outputs and caches (Gradle, Kotlin, CMake, IDE) and
+# local machine settings that are never generated (Android SDK path, personal Apple signing).
+KEPT_DIRECTORIES = {"build", ".gradle", ".kotlin", ".cxx", ".idea"}
+KEPT_FILES = ("local.properties", "Configs/Local.xcconfig")
+
+
+def kept_paths(previous: Path, stage: Path) -> list[Path]:
+    """Paths of a previous output to carry into a fresh one, relative to the output root."""
+    kept = [Path(name) for name in KEPT_FILES if (previous / name).is_file() and not (stage / name).exists()]
+    for folder, directories, _files in os.walk(previous):
+        relative = Path(folder).relative_to(previous)
+        for name in list(directories):
+            if name in KEPT_DIRECTORIES:
+                directories.remove(name)
+                if not (stage / relative / name).exists():
+                    kept.append(relative / name)
+    return kept
 
 
 def replace_exact(path: Path, old: str, new: str, count: int = 1) -> None:
@@ -115,6 +159,17 @@ def rebrand_ios(tree: Path) -> None:
     replace_exact(schemes / "bitchat (macOS).xcscheme", 'BuildableName = "bitchat.app"', f'BuildableName = "{BRAND}.app"', 4)
 
 
+def kotlin_palette(tokens: dict) -> str:
+    """Palette tokens as Compose colors; Android and desktop get the same declarations."""
+    source = "import androidx.compose.ui.graphics.Color\n\n" \
+             "data class RomaColors(\n" + "".join(f"    val {role}: Color,\n" for role in tokens["light"]) + ")\n\n" \
+             "object RomaPalette {\n    val brand = Color(0xFF%s)\n" % tokens["brand"][1:]
+    for mode in ("light", "dark"):
+        source += f"    val {mode} = RomaColors(\n" + "".join(
+            f"        {role} = Color(0xFF{value[1:]}),\n" for role, value in tokens[mode].items()) + "    )\n"
+    return source + "}\n"
+
+
 def configure_palette(tree: Path, platform: str) -> None:
     tokens = json.loads((ROOT / "design/palette.json").read_text())
     if platform == "ios":
@@ -144,16 +199,10 @@ def configure_palette(tree: Path, platform: str) -> None:
         (asset / "Contents.json").write_text(json.dumps({"colors": colors, "info": {"author": "xcode", "version": 1}}, indent=2) + "\n")
     else:
         # Every token is also exposed to Roma's Compose code, mirroring the SwiftUI RomaPalette.
-        kotlin = "// Generated from design/palette.json by scripts/prepare.py.\npackage org.roma.messenger\n\n" \
-                 "import androidx.compose.ui.graphics.Color\n\n" \
-                 "data class RomaColors(\n" + "".join(f"    val {role}: Color,\n" for role in tokens["light"]) + ")\n\n" \
-                 "object RomaPalette {\n    val brand = Color(0xFF%s)\n" % tokens["brand"][1:]
-        for mode in ("light", "dark"):
-            kotlin += f"    val {mode} = RomaColors(\n" + "".join(
-                f"        {role} = Color(0xFF{value[1:]}),\n" for role, value in tokens[mode].items()) + "    )\n"
         kotlin_path = tree / "app/src/main/java/org/roma/messenger/RomaPalette.kt"
         kotlin_path.parent.mkdir(parents=True, exist_ok=True)
-        kotlin_path.write_text(kotlin + "}\n")
+        kotlin_path.write_text("// Generated from design/palette.json by scripts/prepare.py.\npackage org.roma.messenger\n\n"
+                               + kotlin_palette(tokens))
         for mode, folder in (("light", "values"), ("dark", "values-night")):
             colors = tree / "app/src/main/res" / folder / "roma_launch.xml"
             colors.parent.mkdir(parents=True, exist_ok=True)
@@ -314,6 +363,37 @@ def configure_ios_presentation(tree: Path) -> None:
     # Text styling stays in the upstream parser, including links, mentions and payment tokens.
     replace_exact(formatter, 'plainStyle.font = isSelf\n', 'plainStyle.font = isSelf && !bubble\n')
     replace_exact(formatter, 'remainingStyle.font = isSelf\n', 'remainingStyle.font = isSelf && !bubble\n')
+    # Private messages in the ROMA theme are drawn as chat bubbles around the unchanged upstream message content.
+    replace_exact(tree / "bitchat/Views/Components/TextMessageView.swift",
+                  '        self.deliveryStatus = message.deliveryStatus\n    }\n\n'
+                  '    var body: some View {\n        VStack(alignment: .leading, spacing: 0) {\n',
+                  '        self.deliveryStatus = message.deliveryStatus\n    }\n\n'
+                  '    private var bubbles: Bool { message.isPrivate && theme == .liquidGlass }\n'
+                  '    private var outgoing: Bool { conversationUIModel.isSentByCurrentUser(message) }\n\n'
+                  '    var body: some View {\n'
+                  '        if bubbles {\n'
+                  '            HStack(alignment: .bottom, spacing: 0) {\n'
+                  '                if outgoing { Spacer(minLength: 44) }\n'
+                  '                VStack(alignment: .leading, spacing: 6) {\n'
+                  '                    if !outgoing {\n'
+                  '                        Text(message.sender).font(.subheadline.weight(.semibold)).foregroundStyle(palette.accent)\n'
+                  '                    }\n'
+                  '                    messageContent\n'
+                  '                    Text(message.timestamp, style: .time).font(.caption2).foregroundStyle(.secondary)\n'
+                  '                        .frame(maxWidth: .infinity, alignment: .trailing)\n'
+                  '                }\n'
+                  '                .padding(.horizontal, 14).padding(.vertical, 10)\n'
+                  '                .background(bubbleColor, in: RoundedRectangle(cornerRadius: 18))\n'
+                  '                if !outgoing { Spacer(minLength: 44) }\n'
+                  '            }.padding(.vertical, 5)\n'
+                  '        } else {\n'
+                  '            messageContent\n'
+                  '        }\n'
+                  '    }\n\n'
+                  '    private var bubbleColor: Color {\n'
+                  '        outgoing ? RomaPalette.outgoing(colorScheme) : RomaPalette.surface(colorScheme)\n'
+                  '    }\n\n'
+                  '    private var messageContent: some View {\n        VStack(alignment: .leading, spacing: 0) {\n')
 
 
 def configure_macos(tree: Path) -> None:
@@ -518,13 +598,7 @@ def configure_desktop(upstream: Path, tree: Path) -> None:
     header = f"// Generated by scripts/prepare.py. Do not edit.\npackage {DESKTOP_PACKAGE}.generated\n\n"
 
     tokens = json.loads((ROOT / "design/palette.json").read_text(encoding="utf-8"))
-    palette = header + "import androidx.compose.ui.graphics.Color\n\n" \
-        "data class RomaColors(\n" + "".join(f"    val {role}: Color,\n" for role in tokens["light"]) + ")\n\n" \
-        "object RomaPalette {\n    val brand = Color(0xFF%s)\n" % tokens["brand"][1:]
-    for mode in ("light", "dark"):
-        palette += f"    val {mode} = RomaColors(\n" + "".join(
-            f"        {role} = Color(0xFF{value[1:]}),\n" for role, value in tokens[mode].items()) + "    )\n"
-    (generated / "RomaPalette.kt").write_text(palette + "}\n", encoding="utf-8")
+    (generated / "RomaPalette.kt").write_text(header + kotlin_palette(tokens), encoding="utf-8")
 
     # Same Phosphor glyphs as Android and iOS, as Compose vectors (no runtime SVG loading).
     icons = header + ("import androidx.compose.ui.graphics.Color\nimport androidx.compose.ui.graphics.SolidColor\n"
@@ -553,7 +627,7 @@ def configure_desktop(upstream: Path, tree: Path) -> None:
     (generated / "RomaStrings.kt").write_text(strings, encoding="utf-8")
 
 
-def prepare(platform: str, offline: bool = False) -> Path:
+def prepare(platform: str, offline: bool = False, refresh: bool = False) -> Path:
     lock_bytes = (ROOT / "upstream.lock.json").read_bytes()
     lock = json.loads(lock_bytes)
     entry = lock["android" if platform == "desktop" else platform]
@@ -563,8 +637,13 @@ def prepare(platform: str, offline: bool = False) -> Path:
     cache = ROOT / ".upstream" / entry["cache"]
     output_root = ROOT / ".build"
     destination = output_root / platform
-    if destination.exists() or destination.is_symlink():
-        raise FileExistsError(f"{destination.relative_to(ROOT)} already exists; preserve any work before removing it")
+    if destination.is_symlink() or (destination.exists() and not refresh):
+        raise FileExistsError(f"{destination.relative_to(ROOT)} already exists; preserve any work before removing it, "
+                              "or use --refresh to regenerate it while keeping build outputs and caches")
+    if destination.exists():
+        previous = json.loads((destination / "roma-build.json").read_text()) if (destination / "roma-build.json").is_file() else {}
+        if previous.get("platform") != platform:
+            raise FileExistsError(f"{destination.relative_to(ROOT)} was not made by scripts/prepare.py; it is left untouched")
     if not cache.exists():
         if offline:
             raise FileNotFoundError(f"Missing cached upstream: {platform}")
@@ -573,8 +652,10 @@ def prepare(platform: str, offline: bool = False) -> Path:
         git("remote", "add", "origin", entry["repository"], cwd=cache)
     if git("remote", "get-url", "origin", cwd=cache) != entry["repository"]:
         raise ValueError("Upstream cache origin does not match the lockfile")
-    if not offline:
-        git("fetch", "--depth=1", "origin", revision, cwd=cache)
+    if not has_commit(cache, revision):
+        if offline:
+            raise FileNotFoundError(f"Missing cached upstream revision: {platform}")
+        fetch_revision(cache, revision)
     if git("rev-parse", f"{revision}^{{commit}}", cwd=cache) != revision:
         raise ValueError("Upstream revision verification failed")
     output_root.mkdir(exist_ok=True)
@@ -621,6 +702,12 @@ def prepare(platform: str, offline: bool = False) -> Path:
             },
         }
         (stage / "roma-build.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        if destination.exists():
+            # Refresh: generated sources are replaced; build outputs, caches and local settings move across.
+            for path in kept_paths(destination, stage):
+                (stage / path).parent.mkdir(parents=True, exist_ok=True)
+                os.replace(destination / path, stage / path)
+            os.replace(destination, Path(temp) / "previous")
         os.replace(stage, destination)
     return destination
 
@@ -629,6 +716,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform", choices=("android", "ios", "desktop", "all"))
     parser.add_argument("--offline", action="store_true", help="Use existing cached Git objects only")
+    parser.add_argument("--refresh", action="store_true",
+                        help="Regenerate an existing output; edits to generated sources are discarded, while build outputs, "
+                             "Gradle/Kotlin/CMake caches, local.properties and Configs/Local.xcconfig are kept")
     args = parser.parse_args()
     for platform in (("android", "ios", "desktop") if args.platform == "all" else (args.platform,)):
-        print(f"Prepared {prepare(platform, args.offline).relative_to(ROOT)}")
+        print(f"Prepared {prepare(platform, args.offline, args.refresh).relative_to(ROOT)}")
