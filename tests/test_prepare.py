@@ -176,5 +176,36 @@ class GeneratedSourceTests(unittest.TestCase):
             self.assertNotIn("permissionlesstech/bitchat-android/releases", content)
 
 
+class SharedVectorTests(unittest.TestCase):
+    def test_every_vector_reaches_kotlin_and_swift(self):
+        data = prepare.load_vectors()
+        kotlin, swift = prepare.kotlin_vectors(data), prepare.swift_vectors(data)
+        for group in ("audio_envelopes", "audio_envelopes_rejected", "audio_pairings", "radio_configs", "radio_texts"):
+            self.assertTrue(data[group], group)
+            for item in data[group]:
+                value = item.get("hex") or item.get("packet") or item["input"]
+                self.assertIn(prepare.kotlin_string(value), kotlin)
+                self.assertIn(prepare.swift_string(value), swift)
+
+    def test_malformed_vectors_are_refused(self):
+        good = json.loads(prepare.VECTORS.read_text(encoding="utf-8"))
+        for group, item in (("radio_texts", {**good["radio_texts"][0], "to": 2**32}),
+                            ("radio_configs", {"id": 1, "hex": "18 01"}),
+                            ("audio_pairings", {"input": "x", "qr": False}),
+                            ("audio_envelopes", {**good["audio_envelopes"][0], "encrypted": "yes"})):
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "vectors.json"
+                path.write_text(json.dumps({**good, group: [item]}), encoding="utf-8")
+                original, prepare.VECTORS = prepare.VECTORS, path
+                try:
+                    with self.assertRaises(ValueError, msg=group):
+                        prepare.load_vectors()
+                finally:
+                    prepare.VECTORS = original
+
+    def test_swift_strings_escape_quotes_and_newlines(self):
+        self.assertEqual(prepare.swift_string('a"b\\c\n'), '"a\\"b\\\\c\\n"')
+
+
 if __name__ == "__main__":
     unittest.main()

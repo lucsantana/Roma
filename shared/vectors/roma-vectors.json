@@ -1,0 +1,31 @@
+{
+  "_comment": "Cross-platform test vectors. scripts/prepare.py turns them into Kotlin (Android, desktop) and Swift (iOS, macOS) test sources, so every platform checks the same inputs and outputs.",
+  "audio_envelopes": [
+    {"key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", "packet": "R1:AAECAwQFBgcICQoLFU2bWuWwll2gea2r3oW7zHqr72daCCsRuJnBOOQqr/U=", "text": "ROMA UTF-8: olá", "encrypted": true},
+    {"key": "Hx4dHBsaGRgXFhUUExIREA8ODQwLCgkIBwYFBAMCAQA=", "packet": "R1:oKGio6Slpqeoqaqr3MbZx1axER8+140Tk7+z1+NlU6rdnLc+UjZD4cZb", "text": "Olá ROMA 👋", "encrypted": true},
+    {"key": "Hx4dHBsaGRgXFhUUExIREA8ODQwLCgkIBwYFBAMCAQA=", "packet": "R1:oaKjpKWmp6ipqqusATZqnQsvbRqkg7dR3yOfTKV6u0dC4XP5T/k/k3KBHdIApdRgk4HNhAmdGWSxCWltH7x6+XMamo8abmrGDhAMHEGePJy7O7lehHGscSyUQ9SVdR7X0XvVJARB5k/kRqfVloWS00U+iMhvJcOU5XP7", "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "encrypted": true},
+    {"key": "Hx4dHBsaGRgXFhUUExIREA8ODQwLCgkIBwYFBAMCAQA=", "packet": "Sem criptografia: olá", "text": "Sem criptografia: olá", "encrypted": false}
+  ],
+  "audio_envelopes_rejected": [
+    {"key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", "packet": "R1:AAECAwQFBgcICQoLFU2cWuWwll2gea2r3oW7zHqr72daCCsRuJnBOOQqr/U="},
+    {"key": "Hx4dHBsaGRgXFhUUExIREA8ODQwLCgkIBwYFBAMCAQA=", "packet": "R1:AAECAwQFBgcICQoLFU2bWuWwll2gea2r3oW7zHqr72daCCsRuJnBOOQqr/U="},
+    {"key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", "packet": "R1:AAECAwQF"}
+  ],
+  "audio_pairings": [
+    {"input": "roma-audio-key:v1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", "qr": true, "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="},
+    {"input": "  AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\n", "qr": false, "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="},
+    {"input": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", "qr": true, "error": "QR de chave ROMA inválido ou versão incompatível."},
+    {"input": "roma-audio-key:v2:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", "qr": true, "error": "QR de chave ROMA inválido ou versão incompatível."},
+    {"input": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHg==", "qr": false, "error": "Use uma chave de 32 bytes em Base64."},
+    {"input": "não é base64", "qr": false, "error": "Use uma chave de 32 bytes em Base64."}
+  ],
+  "radio_configs": [
+    {"id": 1, "hex": "1801"},
+    {"id": 4294967295, "hex": "18ffffffff0f"}
+  ],
+  "radio_texts": [
+    {"text": "Olá 👋", "to": 305419896, "channel": 2, "id": 123, "hop_limit": 3, "want_ack": true, "hex": "0a2415785634121802357b000000480350015846880101220d080112094f6cc3a120f09f918b"},
+    {"text": "canal", "to": 4294967295, "channel": 0, "id": 1, "hop_limit": 3, "want_ack": false, "hex": "0a1915ffffffff35010000004803584622090801120563616e616c"},
+    {"text": "bits", "to": 2147483648, "channel": 7, "id": 4294967295, "hop_limit": 7, "want_ack": true, "hex": "0a1f1500000080180735ffffffff48075001584688010122080801120462697473"}
+  ]
+}
