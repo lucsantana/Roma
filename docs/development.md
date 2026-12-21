@@ -45,6 +45,8 @@ For a physical iPhone, copy the generated `Configs/Local.xcconfig.example` to `C
 
 Roma uses the public Bitchat BLE service UUID in both Debug and Release on both platforms. Pinned upstream iOS selects a separate testnet UUID in Debug, whereas Android always uses the public UUID. Preparation removes only that iOS selector so development builds can discover Android and public Bitchat peers. Debug diagnostics remain enabled; packet handling and cryptography are unchanged. This does not establish message-level interoperability, which still requires physical tests.
 
+Audio envelopes, key pairing and Meshtastic frames are checked against the same inputs and outputs on every platform: `shared/vectors/roma-vectors.json` is turned by `scripts/prepare.py` into `RomaVectors.kt` (Android and desktop tests) and `RomaVectors.swift` (iOS tests), read by `SharedVectorsTest` and `SharedVectorsTests`. Add a case there when a format changes; Kotlin radio bytes are compared exactly, while Swift compares decoded fields because SwiftProtobuf orders fields differently.
+
 CI checks generation, matching BLE service/characteristic identifiers, protected upstream networking/license files (with only the documented iOS discovery selector exception), Android compilation/unit tests and iOS simulator compilation. Consult the actual run results; the presence of a workflow is not a passing build.
 
 For physical validation use [testing.md](testing.md). The first integration retains Bitchat behavior under a Roma shell; the full [requirements](requirements.md) remain the product target.
