@@ -39,7 +39,7 @@ fun main() = application {
     // Conversas and Canais over the internet; nothing connects until a channel is opened.
     val internet = remember { InternetChat.create(File(RomaPaths.data, "nostr/state"), DesktopSealer("nostr")) }
     Window(
-        onCloseRequest = { radio.disconnect(); audio.stop(); internet.close(); exitApplication() },
+        onCloseRequest = { radio.disconnect(); radio.flushHistory(); audio.stop(); internet.close(); exitApplication() },
         title = "ROMA",
         icon = appIcon,
         state = rememberWindowState(size = DpSize(1100.dp, 720.dp)),

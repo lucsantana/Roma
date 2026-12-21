@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.roma.messenger.audio
 
-import android.content.Context
 import android.util.AtomicFile
-import com.bitchat.android.services.AndroidConversationStorageCipher
 import com.bitchat.android.services.ConversationStorageCipher
 import org.json.JSONObject
 import java.io.File
@@ -12,24 +10,22 @@ import java.nio.ByteOrder
 import java.util.concurrent.CancellationException
 
 // Per-item encryption and a process-wide lock also cover panic without an open AudioPane.
+// Shared unchanged by Android and desktop (scripts/prepare.py copies it); each platform's AudioArchiveStore.kt
+// says where the archive lives and which key store protects it.
 class AudioArchive internal constructor(
     private val root: File,
-    private val cipher: () -> ConversationStorageCipher = { AndroidConversationStorageCipher(KEY_ALIAS) },
-    private val keyAvailable: () -> Boolean = {
-        java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.containsAlias(KEY_ALIAS)
-    }
+    private val cipher: () -> ConversationStorageCipher,
+    private val keyAvailable: () -> Boolean,
 ) {
     companion object {
-        private const val KEY_ALIAS = "roma_audio_archive_v1"
+        internal const val KEY_ALIAS = "roma_audio_archive_v1"
         private val lock = Any()
         private var revision = 0L
         private var blocked = false
-        fun open(context: Context) = AudioArchive(File(context.noBackupFilesDir, "roma-audio"))
         fun block() = synchronized(lock) { blocked = true; revision++ }
         fun resume(expectedEpoch: Long? = null): Boolean = synchronized(lock) {
             if (expectedEpoch != null && expectedEpoch != revision) false else { blocked=false; true }
         }
-        fun erase(context: Context): Boolean = open(context).erase()
     }
     val epoch: Long get() = synchronized(lock) { revision }
     private fun <T> checked(epoch: Long, work: () -> T): T = synchronized(lock) {

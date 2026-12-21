@@ -83,6 +83,7 @@ class DesktopTests(unittest.TestCase):
             "main/cpp/AudioJni.cpp": "native/AudioJni.cpp",
             "main/java/org/roma/messenger/audio/AudioEnvelope.kt": "app/src/main/kotlin/org/roma/messenger/audio/AudioEnvelope.kt",
             "main/java/org/roma/messenger/audio/AudioModels.kt": "app/src/main/kotlin/org/roma/messenger/audio/AudioModels.kt",
+            "main/java/org/roma/messenger/audio/AudioArchive.kt": "app/src/main/kotlin/org/roma/messenger/audio/AudioArchive.kt",
             "test/java/org/roma/messenger/audio/AudioEnvelopeTest.kt": "app/src/test/kotlin/org/roma/messenger/audio/AudioEnvelopeTest.kt",
         }
         for source, target in pairs.items():

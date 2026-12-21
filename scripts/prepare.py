@@ -553,8 +553,12 @@ DESKTOP_CORE_JAVA_TESTS = ("nostr/Bech32PaddingTest.kt", "crypto/EncryptionServi
 # Roma's own Android overlay files that are plain JVM code, shared unchanged with desktop.
 ANDROID_OVERLAY = ROOT / "apps/android/overlay/app/src"
 DESKTOP_SHARED = ("main/java/org/roma/messenger/audio/AudioEnvelope.kt", "main/java/org/roma/messenger/audio/AudioModels.kt",
+                  "main/java/org/roma/messenger/audio/AudioArchive.kt",
                   "test/java/org/roma/messenger/audio/AudioEnvelopeTest.kt",
-                  "main/java/org/roma/messenger/radio/RadioModels.kt", "test/java/org/roma/messenger/radio/RadioCodecTest.kt")
+                  "main/java/org/roma/messenger/radio/RadioModels.kt", "test/java/org/roma/messenger/radio/RadioCodecTest.kt",
+                  "main/java/org/roma/messenger/radio/RadioProtocol.kt", "main/java/org/roma/messenger/radio/RadioArchive.kt",
+                  "main/java/org/roma/messenger/radio/RadioHistoryWriter.kt",
+                  "test/java/org/roma/messenger/radio/RadioProtocolTest.kt", "test/java/org/roma/messenger/radio/RadioHistoryTest.kt")
 # The Android archive test runs against the desktop archive port; only its Robolectric runner is dropped.
 ROBOLECTRIC_RUNNER = ("import org.junit.runner.RunWith\nimport org.robolectric.RobolectricTestRunner\nimport org.robolectric.annotation.Config\n",
                       "@RunWith(RobolectricTestRunner::class)\n@Config(sdk=[28], manifest=Config.NONE)\n")
