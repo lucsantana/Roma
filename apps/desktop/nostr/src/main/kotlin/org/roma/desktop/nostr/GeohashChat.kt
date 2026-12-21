@@ -306,11 +306,13 @@ class GeohashChat(
             event.content, event.createdAt * 1000L, mine = false, teleported = teleported))
     }
 
-    private fun addChannelMessage(message: ChannelMessage) = synchronized(this) {
-        val list = _channelMessages.value[message.geohash].orEmpty()
-        if (list.any { it.id == message.id }) return
-        _channelMessages.value = _channelMessages.value +
-            (message.geohash to (list + message).sortedBy { it.timestamp }.takeLast(MAX_CHANNEL_MESSAGES))
+    private fun addChannelMessage(message: ChannelMessage) {
+        synchronized(this) {
+            val list = _channelMessages.value[message.geohash].orEmpty()
+            if (list.any { it.id == message.id }) return
+            _channelMessages.value = _channelMessages.value +
+                (message.geohash to (list + message).sortedBy { it.timestamp }.takeLast(MAX_CHANNEL_MESSAGES))
+        }
     }
 
     private fun subscribeDms(geohash: String) {

@@ -9,7 +9,7 @@ python3 scripts/prepare.py all
 python3 -m unittest discover -s tests -v
 ```
 
-Use `--offline` after the pinned repositories have been fetched. Generated projects live in `.build/android` and `.build/ios`; upstream Git objects live in `.upstream/`. Neither belongs in commits. Generation refuses to overwrite an existing output directory. Preserve any local changes before removing generated output and regenerating.
+Use `--offline` after the pinned repositories have been fetched. Generated projects live in `.build/android` and `.build/ios`; upstream Git objects live in `.upstream/`. Neither belongs in commits. Generation refuses to overwrite an existing output directory. To pick up overlay or script changes, run `python3 scripts/prepare.py <platform> --refresh`: it regenerates the sources and keeps build outputs and caches (`build/`, `.gradle/`, `.kotlin/`, `.cxx/`, `.idea/`), `local.properties` and `Configs/Local.xcconfig`, so the next build is incremental. Edits made directly in generated sources are discarded, so keep them in the overlays. A pinned revision already in `.upstream/` is not fetched again; network fetches retry up to three times.
 
 Edit `apps/*/overlay/` for Roma source additions and `scripts/prepare.py` for explicit upstream integration points. An unexpected upstream layout causes generation to fail rather than silently apply incomplete changes. `upstream.lock.json` is the source version authority.
 

@@ -14,6 +14,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Pull requests build only the apps their files feed (scripts/ci_changes.py); pushes to main build everything.
+  changes:
+    name: Detect changed apps
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.areas.outputs.android }}
+      apple: ${{ steps.areas.outputs.apple }}
+      desktop: ${{ steps.areas.outputs.desktop }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: areas
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/ci_changes.py "$BASE" | tee -a "$GITHUB_OUTPUT"
+
   integration:
     name: Verify source integration
     runs-on: ubuntu-latest
@@ -23,11 +41,17 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: actions/cache@v5
+        with:
+          path: .upstream
+          key: upstream-${{ github.job }}-${{ hashFiles('upstream.lock.json') }}
       - run: python scripts/prepare.py all
       - run: python -m unittest discover -s tests -v
 
   android:
     name: Android debug app and unit tests
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -39,10 +63,19 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          # Dependencies come from the pinned upstream build files, so the pins key the Gradle cache.
+          cache: gradle
+          cache-dependency-path: |
+            upstream.lock.json
+            meshtastic.lock.json
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
           log-accepted-android-sdk-licenses: false
+      - uses: actions/cache@v5
+        with:
+          path: .upstream
+          key: upstream-${{ github.job }}-${{ hashFiles('upstream.lock.json') }}
       - run: python scripts/prepare.py android
       - name: Install pinned Android SDK
         run: sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
@@ -59,24 +92,41 @@ jobs:
 
   ios:
     name: iOS simulator build
+    needs: changes
+    if: needs.changes.outputs.apple == 'true'
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: actions/cache@v5
+        with:
+          path: .upstream
+          key: upstream-${{ github.job }}-${{ hashFiles('upstream.lock.json') }}
       - run: python scripts/prepare.py ios
-      - name: Build without personal signing credentials
-        run: >-
-          xcodebuild -project .build/ios/bitchat.xcodeproj
-          -scheme 'bitchat (iOS)' -configuration Debug
-          -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
-          -derivedDataPath .build/ios-derived
-          CODE_SIGNING_ALLOWED=NO build
+      - name: Build and run Roma's tests without personal signing credentials
+        run: |
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          runtimes = json.load(sys.stdin)["devices"]
+          print(next(d["udid"] for runtime, devices in sorted(runtimes.items(), reverse=True) if ".iOS-" in runtime
+                     for d in devices if d["name"].startswith("iPhone")))')
+          # Roma's own suites (apps/ios/overlay/bitchatTests); upstream's suites belong to upstream's CI.
+          tests=$(grep -hoE '^(final class|struct) [A-Za-z]+Tests' apps/ios/overlay/bitchatTests/*.swift |
+                  awk '{print "-only-testing:bitchatTests_iOS/" $NF}')
+          echo "Simulator $device; $tests"
+          xcodebuild -project .build/ios/bitchat.xcodeproj \
+            -scheme 'bitchat (iOS)' -configuration Debug \
+            -destination "id=$device" \
+            -derivedDataPath .build/ios-derived \
+            CODE_SIGNING_ALLOWED=NO $tests test
 
   macos:
     name: macOS desktop build
+    needs: changes
+    if: needs.changes.outputs.apple == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -84,6 +134,10 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: actions/cache@v5
+        with:
+          path: .upstream
+          key: upstream-${{ github.job }}-${{ hashFiles('upstream.lock.json') }}
       - run: python scripts/prepare.py ios
       - name: Build without personal signing credentials
         run: >-
@@ -102,6 +156,8 @@ jobs:
 
   desktop:
     name: Desktop ${{ matrix.name }} build
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
@@ -132,6 +188,21 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            apps/desktop/**/*.gradle.kts
+            apps/desktop/gradle/libs.versions.toml
+            apps/desktop/gradle/wrapper/gradle-wrapper.properties
+      # The WiX toolset that the MSI task otherwise downloads from GitHub on every run (a past failure point).
+      - if: runner.os == 'Windows'
+        uses: actions/cache@v5
+        with:
+          path: ~/.gradle/compose-jb
+          key: compose-jb-wix311
+      - uses: actions/cache@v5
+        with:
+          path: .upstream
+          key: upstream-${{ github.job }}-${{ runner.os }}-${{ hashFiles('upstream.lock.json') }}
       - run: python scripts/prepare.py desktop
       - name: Test and package unsigned installer
         working-directory: .build/desktop

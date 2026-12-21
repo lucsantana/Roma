@@ -47,6 +47,63 @@ class PreparationSafetyTests(unittest.TestCase):
             finally:
                 prepare.ROOT = original_root
 
+    def test_refresh_never_touches_an_output_it_did_not_make(self):
+        original_root = prepare.ROOT
+        with tempfile.TemporaryDirectory() as directory:
+            prepare.ROOT = Path(directory)
+            try:
+                (prepare.ROOT / "upstream.lock.json").write_bytes((ROOT / "upstream.lock.json").read_bytes())
+                output = prepare.ROOT / ".build/android"
+                output.mkdir(parents=True)
+                sentinel = output / "local-work"
+                sentinel.write_text("preserve this work")
+                with self.assertRaises(FileExistsError):
+                    prepare.prepare("android", offline=True, refresh=True)
+                self.assertEqual(sentinel.read_text(), "preserve this work")
+            finally:
+                prepare.ROOT = original_root
+
+    def test_refresh_keeps_build_outputs_caches_and_local_settings_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous, stage = Path(directory) / "previous", Path(directory) / "stage"
+            for path in ("build/out", ".gradle/cache", "app/build/apk", "app/.cxx/obj", "nostr/.kotlin/x",
+                         "local.properties", "Configs/Local.xcconfig", "app/src/main/Main.kt", "app/build/nested/build/x"):
+                (previous / path).parent.mkdir(parents=True, exist_ok=True)
+                (previous / path).write_text(path)
+            (stage / "app/src/main").mkdir(parents=True)
+            (stage / "app/src/main/Main.kt").write_text("regenerated")
+            kept = sorted(str(path) for path in prepare.kept_paths(previous, stage))
+            self.assertEqual(kept, sorted([".gradle", "build", "app/build", "app/.cxx", "nostr/.kotlin",
+                                           "local.properties", "Configs/Local.xcconfig"]))
+
+    def test_cached_revision_is_not_fetched_again(self):
+        lock = json.loads((ROOT / "upstream.lock.json").read_text())["android"]
+        cache = ROOT / ".upstream" / lock["cache"]
+        if not cache.exists():
+            self.skipTest("Prepare Android first")
+        self.assertTrue(prepare.has_commit(cache, lock["revision"]))
+        self.assertFalse(prepare.has_commit(cache, "0" * 40))
+
+    def test_overlays_replace_only_reviewed_upstream_files(self):
+        """A whole-file overlay silently drops upstream changes; patch with replace_exact instead."""
+        lock = json.loads((ROOT / "upstream.lock.json").read_text())
+        allowed = {
+            # Roma's launcher icons and launch screen.
+            "android": re.compile(r"app/src/main/res/(mipmap-[a-z]+dpi/ic_launcher[a-z_]*\.png|drawable/ic_launcher_[a-z]+\.xml)"
+                                  r"|app/gradle\.lockfile|gradle/verification-metadata\.xml"),
+            "ios": re.compile(r"bitchat/LaunchScreen\.storyboard|bitchat/Assets\.xcassets/AppIcon\.appiconset/.+"),
+        }
+        for platform in ("android", "ios"):
+            cache = ROOT / ".upstream" / lock[platform]["cache"]
+            if not cache.exists():
+                self.skipTest("Prepare both platforms first")
+            upstream = set(prepare.git("ls-tree", "-r", "--name-only", lock[platform]["revision"], cwd=cache).splitlines())
+            overlay = ROOT / "apps" / platform / "overlay"
+            for path in sorted(overlay.rglob("*")):
+                name = path.relative_to(overlay).as_posix()
+                if path.is_file() and name in upstream:
+                    self.assertTrue(allowed[platform].fullmatch(name), f"{platform} overlay replaces upstream {name}")
+
 
 class GeneratedSourceTests(unittest.TestCase):
     """Run after preparation. Checks actual upstream files, not fabricated network success."""
