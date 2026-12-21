@@ -91,7 +91,7 @@ jobs:
           if-no-files-found: error
 
   ios:
-    name: iOS simulator build and Roma tests
+    name: iOS simulator build
     needs: changes
     if: needs.changes.outputs.apple == 'true'
     runs-on: macos-latest
