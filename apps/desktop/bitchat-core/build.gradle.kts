@@ -16,6 +16,11 @@ dependencies {
     implementation(libs.gson)
     implementation(libs.tink)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.mockito.core)
+    testImplementation(libs.mockito.kotlin)
+    // Robolectric runner, RuntimeEnvironment and ApplicationProvider stand-ins for upstream mesh tests.
+    testImplementation(project(":android-test-shims"))
 }
 
 tasks.test {

@@ -489,9 +489,10 @@ def configure_ios(tree: Path) -> None:
 # (Log, Parcelable, @Parcelize). Files that need Android services are left out until ported.
 DESKTOP_CORE_DIRS = {
     "protocol": (),
-    "noise": ("NoiseEncryptionService.kt",),
+    "noise": (),
     "model": ("FileSharingManager.kt",),
     "sync": ("GossipSyncManager.kt",),
+    "services/meshgraph": (),
 }
 DESKTOP_CORE_FILES = ("util/AppConstants.kt", "util/BinaryEncodingUtils.kt",
                       "util/ByteArrayExtensions.kt", "util/ByteArrayWrapper.kt",
@@ -501,7 +502,25 @@ DESKTOP_CORE_FILES = ("util/AppConstants.kt", "util/BinaryEncodingUtils.kt",
                       "nostr/NostrRequest.kt", "nostr/NostrProofOfWork.kt", "nostr/NostrEventDeduplicator.kt",
                       "nostr/NostrProtocol.kt", "nostr/NostrEmbeddedBitChat.kt",
                       "mesh/MeshPacketUtils.kt", "services/ContactIdentityResolver.kt", "favorites/FavoriteControlMessage.kt",
-                      "geohash/Geohash.kt", "geohash/LocationChannel.kt")
+                      "geohash/Geohash.kt", "geohash/LocationChannel.kt",
+                      # Phase 4: the Bluetooth mesh engine above the radio (MeshCore and everything it drives:
+                      # fragments, relay, store-and-forward, Noise sessions, peers, gossip sync). Only the
+                      # Bluetooth transport, service lifecycle and Android UI stay out; desktop ports those.
+                      *(f"mesh/{name}.kt" for name in (
+                          "AnnouncementIdentityValidator", "AuthenticatedPeerStateCoordinator", "BLEPacketPaddingPolicy",
+                          "DirectLinkAnnouncementPolicy", "FragmentManager", "FragmentingPacketSender",
+                          "MeshConnectionTracker", "MeshCore", "MeshDelegate", "MeshService", "MeshTransport",
+                          "MessageHandler", "PacketProcessor", "PacketRelayManager", "PeerFingerprintManager", "PeerManager",
+                          "PrivateMediaSecurity", "PrivateMediaTransfer", "RetryingControlPacketSender", "SecurityManager",
+                          "StoreForwardManager", "TransferProgressManager")),
+                      "crypto/EncryptionService.kt", "identity/SecureIdentityStateManager.kt",
+                      "favorites/FavoritesPersistenceService.kt", "features/voice/VoiceBurstPacket.kt",
+                      # What MeshCore reports to and reads from: contacts, seen-message and verification services,
+                      # the transport bridge and live voice assembly. AppStateStore, DebugSettingsManager,
+                      # FileUtils and PttAudioPlayer are desktop ports in apps/desktop/bitchat-core/src/main/kotlin.
+                      "services/ContactDirectory.kt", "services/SeenMessageStore.kt", "services/PrivateMessageArrivalOrder.kt",
+                      "services/VerificationService.kt", "service/TransportBridgeService.kt", "nostr/GeohashAliasRegistry.kt",
+                      "features/voice/LiveVoiceManager.kt", "features/voice/LiveVoicePreferences.kt")
 # Upstream files used with one documented cut, written to bitchat-core/src/patched (never to src/main/java,
 # which holds only byte-for-byte upstream files). NostrIdentity.kt keeps the NostrIdentity class; its
 # NostrIdentityBridge object needs Android storage and favorites, and desktop ports it (GeohashIdentities).
@@ -510,6 +529,11 @@ NOSTR_IDENTITY_IMPORTS = ("import android.content.Context\n",
                           "import com.bitchat.android.favorites.FavoritesPersistenceService\n",
                           "import com.bitchat.android.identity.SecureIdentityStateManager\n")
 NOSTR_IDENTITY_BRIDGE = ("/**\n * Bridge between Noise and Nostr identities", "// Extension functions for data conversion")
+# Upstream files whose only change is dropping exact lines (each must occur once), also under src/patched.
+DESKTOP_CORE_CUTS = {
+    # An unused import of the Android Bluetooth broadcaster, which desktop replaces with its own transport.
+    "sync/GossipSyncManager.kt": ("import com.bitchat.android.mesh.BluetoothPacketBroadcaster\n",),
+}
 # The pinned relay coordinates, so desktop picks the same 5 nearest relays for a geohash as the phones.
 NOSTR_RELAYS_ASSET = "app/src/main/assets/nostr_relays.csv"
 # Upstream unit tests for those sources, run unchanged on the desktop JVM.
@@ -517,8 +541,15 @@ DESKTOP_CORE_TESTS = ("model/IdentityAnnouncementTest.kt", "model/AuthenticatedP
                       "noise/NoiseExternalVectorTest.kt", "noise/NoiseSessionManagerHandshakeTimeoutTest.kt",
                       "noise/NoiseSessionManagerIdentityBindingTest.kt",
                       "sync/GCSFilterTest.kt", "sync/GCSFilterParameterTest.kt",
-                      "nostr/NostrProtocolTest.kt", "nostr/NostrEventDeduplicatorTest.kt")
-DESKTOP_CORE_JAVA_TESTS = ("nostr/Bech32PaddingTest.kt",)
+                      "nostr/NostrProtocolTest.kt", "nostr/NostrEventDeduplicatorTest.kt",
+                      # Phase 4: the mesh engine's own tests (Bluetooth transport and power tests stay on Android).
+                      "mesh/AuthenticatedPeerStateCoordinatorTest.kt", "mesh/DirectLinkAnnouncementPolicyTest.kt",
+                      "mesh/MessageHandlerTest.kt", "mesh/PacketProcessorAnnounceSideEffectTest.kt",
+                      "mesh/PacketProcessorLoadTest.kt", "mesh/PacketRelayManagerTest.kt", "mesh/PrivateMediaSecurityTest.kt",
+                      "mesh/PrivateMediaTransferPreparerTest.kt", "mesh/RetryingControlPacketSenderTest.kt",
+                      "mesh/SecurityManagerTest.kt", "services/meshgraph/MeshGraphServiceTest.kt", "sync/GossipSyncLoadTest.kt")
+DESKTOP_CORE_JAVA_TESTS = ("nostr/Bech32PaddingTest.kt", "crypto/EncryptionServiceTest.kt", "favorites/FavoriteRelationshipTest.kt",
+                           "mesh/BLEPacketPaddingPolicyTest.kt", "mesh/FragmentManagerTest.kt", "mesh/FragmentingPacketSenderTest.kt")
 # Roma's own Android overlay files that are plain JVM code, shared unchanged with desktop.
 ANDROID_OVERLAY = ROOT / "apps/android/overlay/app/src"
 DESKTOP_SHARED = ("main/java/org/roma/messenger/audio/AudioEnvelope.kt", "main/java/org/roma/messenger/audio/AudioModels.kt",
@@ -543,6 +574,21 @@ def android_strings(folder: str) -> dict[str, str]:
         value = value.replace("\\'", "'").replace('\\"', '"').replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
         result[name] = re.sub(r"%(\d+)\$[ds]", r"%\1$s", value)
     return result
+
+
+ANDROID_IMPORT = re.compile(r"^import ((?:android|androidx)\.[\w.*]+)", re.M)
+SHIM_DECLARATION = re.compile(r"^(?:(?:inline|open|abstract|data|enum|annotation|fun|internal)\s+)*"
+                              r"(?:class|object|interface|fun)\s+(?:[\w<>, ]+\.)?(\w+)", re.M)
+
+
+def shimmed_names(shims: Path) -> set[str]:
+    """Fully qualified top-level names that :android-shims declares, e.g. android.content.Context."""
+    names = set()
+    for path in shims.rglob("*.kt"):
+        text = path.read_text(encoding="utf-8")
+        package = re.search(r"^package ([\w.]+)", text, re.M).group(1)
+        names.update(f"{package}.{name}" for name in SHIM_DECLARATION.findall(text))
+    return names
 
 
 def configure_desktop(upstream: Path, tree: Path) -> None:
@@ -574,14 +620,26 @@ def configure_desktop(upstream: Path, tree: Path) -> None:
     patched = tree / "bitchat-core/src/patched/kotlin/com/bitchat/android" / NOSTR_IDENTITY
     patched.parent.mkdir(parents=True, exist_ok=True)
     patched.write_text(identity[:start] + identity[end:], encoding="utf-8")
+    patched_files = [patched]
+    for name, cuts in DESKTOP_CORE_CUTS.items():
+        text = (source / name).read_text(encoding="utf-8")
+        for cut in cuts:
+            if text.count(cut) != 1:
+                raise ValueError(f"Upstream drift in {name}: {cut.strip()}")
+            text = text.replace(cut, "")
+        target = tree / "bitchat-core/src/patched/kotlin/com/bitchat/android" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        patched_files.append(target)
     resources = tree / "nostr/src/main/resources"
     resources.mkdir(parents=True, exist_ok=True)
     shutil.copy2(upstream / NOSTR_RELAYS_ASSET, resources / "nostr_relays.csv")
     shutil.copy2(upstream / "LICENSE.md", tree / "bitchat-core/LICENSE.md")
-    android_only = [str(path.relative_to(tree)) for path in sorted(core.rglob("*.kt")) + [patched]
-                    if re.search(r"^import (android\.(content|bluetooth|net|app)|androidx\.)", path.read_text(encoding="utf-8"), re.M)]
+    provided = shimmed_names(tree / "android-shims/src/main/kotlin")
+    android_only = sorted({f"{path.relative_to(tree)}: {name}" for path in sorted(core.rglob("*.kt")) + patched_files
+                           for name in ANDROID_IMPORT.findall(path.read_text(encoding="utf-8")) if name not in provided})
     if android_only:
-        raise ValueError(f"Upstream drift: desktop core files now need Android services: {android_only}")
+        raise ValueError(f"Upstream drift: desktop core files now need Android APIs that :android-shims lacks: {android_only}")
 
     for name in DESKTOP_SHARED:
         target = tree / "app/src" / name.replace("/java/", "/kotlin/", 1)

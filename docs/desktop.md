@@ -1,6 +1,6 @@
 # Desktop apps
 
-Status: macOS in progress. Windows and Linux: phases 0 to 3 built (foundation, Ajustes and Áudio, Rádio, Conversas and Canais over the internet); not yet tried on a real Windows PC. Bluetooth mesh (phase 4) not started.
+Status: macOS in progress. Windows and Linux: phases 0 to 3 built (foundation, Ajustes and Áudio, Rádio, Conversas and Canais over the internet); not yet tried on a real Windows PC. Bluetooth mesh (phase 4): the Bitchat mesh engine runs on the desktop JVM; the Bluetooth transport is not started.
 
 ## Decision (2026-12-17)
 
@@ -34,6 +34,16 @@ Build: `python3 scripts/prepare.py desktop`, then `./gradlew test :app:run` (or 
 - **Shared design:** the palette (`design/palette.json`), the Phosphor icons (`design/icons/svg`) and the Roma strings (Android `roma.xml`, English and Portuguese) are generated into Kotlin at preparation time, so desktop shows the same colors, glyphs and words as the phones and the Mac. The app icon comes from the Apple app icon with rounded corners.
 - **Navigation:** the same left rail as the Mac, Ajustes at the bottom, `Ctrl+1`–`Ctrl+5` switch sections. Sections not built yet say which phase brings them. Ajustes warns that Tor is not available on desktop.
 - **CI:** job `Desktop Windows build` (`windows-latest`) uploads `roma-windows-debug` (unsigned per-user MSI, no administrator prompt); `Desktop Linux build` uploads `roma-linux-debug` (.deb). Windows SmartScreen warns about the unsigned installer: *More info › Run anyway*.
+
+## Windows and Linux (phase 4 groundwork: the mesh engine)
+
+The `#mesh` engine is Bitchat Android's own code, not a port. Desktop only has to supply the radio below it.
+
+- **Copied unchanged** into `:bitchat-core`: `MeshCore` and everything it drives (`PacketProcessor`, `MessageHandler`, `SecurityManager`, `PeerManager`, `FragmentManager`, `StoreForwardManager`, `PacketRelayManager`, private media, gossip sync, mesh graph), `NoiseEncryptionService`, `EncryptionService`, `SecureIdentityStateManager`, favorites, contacts, seen messages, verification and live voice assembly. `GossipSyncManager` has one cut: an unused import of the Android Bluetooth broadcaster.
+- **Android stand-ins** in `:android-shims`: `Context` (folders and preferences), `SharedPreferences`, Jetpack Security's `EncryptedSharedPreferences` and `MasterKey`, `Uri` and the KTX helpers. A `PreferencesStore` decides where preferences live; tests keep them in memory, and the app will install a sealed store before the mesh ships. Preparation fails if a copied file imports an Android name the shims do not declare.
+- **Desktop ports** with the upstream names the engine calls: `AppStateStore` (in memory; Android's SQLite history is not ported), `DebugSettingsManager` (relay switch and packet log), `FileUtils` (saving incoming files) and `PttAudioPlayer` (silent: no AAC decoder yet, voice notes are still saved).
+- **Still Android-only**: `BluetoothMeshService`, GATT client and server, the packet broadcaster, connection tracking and power management. Desktop implements the upstream `MeshTransport` interface instead (WinRT on Windows, BlueZ on Linux).
+- **Tests:** the upstream mesh, Noise, crypto, favorites, gossip and mesh-graph tests run unchanged (168 tests in `:bitchat-core`); `:android-test-shims` stands in for Robolectric's runner and application. `MeshCoreLoopbackTest` joins two engines with an in-memory `MeshTransport` that carries real wire bytes: announces, a signed `#mesh` message, and a Noise private message with its delivery ack.
 
 ## Windows and Linux (phase 3: Conversas and Canais over the internet)
 
