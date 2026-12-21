@@ -32,6 +32,7 @@ import kotlinx.coroutines.sync.withLock
 import java.security.SecureRandom
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** A location channel the user joined. Desktop has no GPS, so every channel is chosen by hand (teleported). */
 data class SavedChannel(val geohash: String, val place: String? = null) {
@@ -106,6 +107,7 @@ class GeohashChat(
     private val mutex = Mutex()
     private val saveMutex = Mutex()
     private val pendingSaves = HashSet<Job>()
+    private val saveQueued = AtomicBoolean(false)
     private val random = SecureRandom()
     /** Like the mesh peer ID the phones put in the embedded packet's sender field; new every run. */
     private val senderPeerID = ByteArray(8).also(random::nextBytes).joinToString("") { "%02x".format(it) }
@@ -311,7 +313,7 @@ class GeohashChat(
             val list = _channelMessages.value[message.geohash].orEmpty()
             if (list.any { it.id == message.id }) return
             _channelMessages.value = _channelMessages.value +
-                (message.geohash to (list + message).sortedBy { it.timestamp }.takeLast(MAX_CHANNEL_MESSAGES))
+                (message.geohash to list.insertedByTime(message, ChannelMessage::timestamp).takeLast(MAX_CHANNEL_MESSAGES))
         }
     }
 
@@ -347,8 +349,8 @@ class GeohashChat(
                 }
                 val viewing = _viewing.value == key
                 updateConversation(key) { c ->
-                    c.copy(messages = (c.messages + DirectMessage(pm.messageID, pm.content, timestamp, mine = false, state = DeliveryState.DELIVERED))
-                        .sortedBy { it.timestamp }.takeLast(MAX_DMS), unread = if (viewing) 0 else c.unread + 1)
+                    c.copy(messages = c.messages.insertedByTime(DirectMessage(pm.messageID, pm.content, timestamp, mine = false,
+                        state = DeliveryState.DELIVERED), DirectMessage::timestamp).takeLast(MAX_DMS), unread = if (viewing) 0 else c.unread + 1)
                 }
                 sendAck(NoisePayloadType.DELIVERED, pm.messageID, sender, identity)
                 if (viewing) sendReadReceipts(key)
@@ -401,11 +403,18 @@ class GeohashChat(
         save()
     }
 
-    /** Saves in the background; each write takes the state as it is then, so the last write is the newest. */
+    /**
+     * Saves in the background. While a save is queued, further changes ride on it: it waits [SAVE_COALESCE_MS], then
+     * seals the state as it is then, so a burst (the last 48 hours of DMs from several relays) is one write.
+     */
     private fun save() {
         if (_locked.value || seedHex == null) return
+        if (!saveQueued.compareAndSet(false, true)) return
         val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            delay(SAVE_COALESCE_MS)
             saveMutex.withLock {
+                // Changes from here on queue another save; this one writes everything up to now.
+                saveQueued.set(false)
                 if (_locked.value || seedHex == null) return@withLock
                 val stored = Stored(seedHex, _nickname.value, _channels.value, _selected.value, _conversations.value)
                 runCatching { store.write(gson.toJson(stored).toByteArray(Charsets.UTF_8)) }
@@ -429,6 +438,7 @@ class GeohashChat(
     companion object {
         private const val TAG = "GeohashChat"
         private const val MAX_CHANNEL_MESSAGES = 300
+        private const val SAVE_COALESCE_MS = 250L
         private const val MAX_DMS = 1000
         private const val MAX_NICKNAME = 32
         private const val READ_ACK_INTERVAL_MS = 350L
@@ -466,4 +476,11 @@ class GeohashChat(
         private fun hexToBytes(hex: String): ByteArray? =
             if (hex.length % 2 != 0) null else runCatching { hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray() }.getOrNull()
     }
+}
+
+/** Inserts into a list already in time order (most items arrive in order), instead of sorting the whole list again. */
+internal fun <T> List<T>.insertedByTime(item: T, time: (T) -> Long): List<T> {
+    var index = size
+    while (index > 0 && time(this[index - 1]) > time(item)) index--
+    return ArrayList<T>(size + 1).also { it.addAll(subList(0, index)); it.add(item); it.addAll(subList(index, size)) }
 }

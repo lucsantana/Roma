@@ -17,6 +17,16 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class NostrPartsTest {
+    @Test
+    fun messagesAreInsertedInTimeOrderLikeAStableSort() {
+        data class M(val id: String, val time: Long)
+        val list = listOf(M("a", 1), M("b", 3), M("c", 3), M("d", 5))
+        for (item in listOf(M("x", 0), M("y", 3), M("z", 9), M("w", 4))) {
+            assertEquals((list + item).sortedBy { it.time }, list.insertedByTime(item, M::time))
+        }
+        assertEquals(listOf(M("x", 2)), emptyList<M>().insertedByTime(M("x", 2), M::time))
+    }
+
     @get:Rule val folder = TemporaryFolder()
 
     @Test
