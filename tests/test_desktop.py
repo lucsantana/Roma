@@ -83,6 +83,7 @@ class DesktopTests(unittest.TestCase):
             "main/cpp/AudioJni.cpp": "native/AudioJni.cpp",
             "main/java/org/roma/messenger/audio/AudioEnvelope.kt": "app/src/main/kotlin/org/roma/messenger/audio/AudioEnvelope.kt",
             "main/java/org/roma/messenger/audio/AudioModels.kt": "app/src/main/kotlin/org/roma/messenger/audio/AudioModels.kt",
+            "main/java/org/roma/messenger/audio/AudioArchive.kt": "app/src/main/kotlin/org/roma/messenger/audio/AudioArchive.kt",
             "test/java/org/roma/messenger/audio/AudioEnvelopeTest.kt": "app/src/test/kotlin/org/roma/messenger/audio/AudioEnvelopeTest.kt",
         }
         for source, target in pairs.items():
@@ -90,6 +91,9 @@ class DesktopTests(unittest.TestCase):
         archive_test = (desktop / "app/src/test/kotlin/org/roma/messenger/audio/AudioArchiveTest.kt").read_text(encoding="utf-8")
         self.assertNotIn("Robolectric", archive_test)
         self.assertIn("fun pagingPersistenceRotationAndPanicBarrier", archive_test)
+        history_test = (desktop / "app/src/test/kotlin/org/roma/messenger/radio/RadioHistoryTest.kt").read_text(encoding="utf-8")
+        self.assertNotIn("RunWith", history_test)
+        self.assertIn("RobolectricTestRunner", (android / "test/java/org/roma/messenger/radio/RadioHistoryTest.kt").read_text())
         build = (ROOT / "apps/desktop/app/build.gradle.kts").read_text()
         self.assertIn('systemProperty("roma.native.dir"', build)
         self.assertIn("appResourcesRootDir.set(nativeResources)", build)

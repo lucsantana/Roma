@@ -553,9 +553,14 @@ DESKTOP_CORE_JAVA_TESTS = ("nostr/Bech32PaddingTest.kt", "crypto/EncryptionServi
 # Roma's own Android overlay files that are plain JVM code, shared unchanged with desktop.
 ANDROID_OVERLAY = ROOT / "apps/android/overlay/app/src"
 DESKTOP_SHARED = ("main/java/org/roma/messenger/audio/AudioEnvelope.kt", "main/java/org/roma/messenger/audio/AudioModels.kt",
+                  "main/java/org/roma/messenger/audio/AudioArchive.kt",
                   "test/java/org/roma/messenger/audio/AudioEnvelopeTest.kt",
-                  "main/java/org/roma/messenger/radio/RadioModels.kt", "test/java/org/roma/messenger/radio/RadioCodecTest.kt")
-# The Android archive test runs against the desktop archive port; only its Robolectric runner is dropped.
+                  "main/java/org/roma/messenger/radio/RadioModels.kt", "test/java/org/roma/messenger/radio/RadioCodecTest.kt",
+                  "main/java/org/roma/messenger/radio/RadioProtocol.kt", "main/java/org/roma/messenger/radio/RadioArchive.kt",
+                  "main/java/org/roma/messenger/radio/RadioHistoryWriter.kt",
+                  "test/java/org/roma/messenger/radio/RadioProtocolTest.kt")
+# Shared tests that need Robolectric on Android (for org.json or the archive port); desktop drops only the runner.
+ROBOLECTRIC_SHARED = ("test/java/org/roma/messenger/audio/AudioArchiveTest.kt", "test/java/org/roma/messenger/radio/RadioHistoryTest.kt")
 ROBOLECTRIC_RUNNER = ("import org.junit.runner.RunWith\nimport org.robolectric.RobolectricTestRunner\nimport org.robolectric.annotation.Config\n",
                       "@RunWith(RobolectricTestRunner::class)\n@Config(sdk=[28], manifest=Config.NONE)\n")
 DESKTOP_PACKAGE = "org.roma.desktop"
@@ -645,10 +650,12 @@ def configure_desktop(upstream: Path, tree: Path) -> None:
         target = tree / "app/src" / name.replace("/java/", "/kotlin/", 1)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ANDROID_OVERLAY / name, target)
-    archive_test = tree / "app/src/test/kotlin/org/roma/messenger/audio/AudioArchiveTest.kt"
-    shutil.copy2(ANDROID_OVERLAY / "test/java/org/roma/messenger/audio/AudioArchiveTest.kt", archive_test)
-    for text in ROBOLECTRIC_RUNNER:
-        replace_exact(archive_test, text, "")
+    for name in ROBOLECTRIC_SHARED:
+        target = tree / "app/src" / name.replace("/java/", "/kotlin/", 1)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ANDROID_OVERLAY / name, target)
+        for text in ROBOLECTRIC_RUNNER:
+            replace_exact(target, text, "")
     shutil.copy2(ANDROID_OVERLAY / "main/cpp/AudioJni.cpp", tree / "native/AudioJni.cpp")
 
     generated = tree / "app/src/main/kotlin" / DESKTOP_PACKAGE.replace(".", "/") / "generated"

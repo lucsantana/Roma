@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.roma.desktop.platform.KeepAwake
 import org.roma.messenger.audio.AudioArchive
+import org.roma.messenger.audio.open
 import org.roma.messenger.audio.AudioEntry
 import org.roma.messenger.audio.AudioEnvelope
 import org.roma.messenger.audio.AudioIdleDeadline

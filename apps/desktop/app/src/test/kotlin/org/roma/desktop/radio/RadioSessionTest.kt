@@ -27,6 +27,7 @@ import org.meshtastic.proto.PortNum
 import org.meshtastic.proto.Routing
 import org.meshtastic.proto.ToRadio
 import org.meshtastic.proto.User
+import org.roma.messenger.radio.RadioArchive
 import java.io.DataInputStream
 import java.io.File
 import java.net.ServerSocket
@@ -131,6 +132,7 @@ class RadioSessionTest {
         eventually("ack") { session.messages.any { it.outgoing && it.status.startsWith("ACK") } }
         server.join(5000)
         onMain { session.disconnect() }
+        session.flushHistory()
         radio.close()
 
         val history = RadioArchive(dir, cipher).load("tcp.127.0.0.1:${radio.server.localPort}")

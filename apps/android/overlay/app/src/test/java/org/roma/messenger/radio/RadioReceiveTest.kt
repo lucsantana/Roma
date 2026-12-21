@@ -14,6 +14,9 @@ import org.meshtastic.proto.*
 
 @RunWith(RobolectricTestRunner::class)
 class RadioReceiveTest {
+    private lateinit var historyDir: java.io.File
+    @org.junit.Before fun useTestArchive() { historyDir = RadioTestArchive.install() }
+    @org.junit.After fun dropTestArchive() { historyDir.deleteRecursively() }
     @Test fun historyRetainsMoreThanFiveHundredMessagesAcrossSaves() {
         val app: Application = ApplicationProvider.getApplicationContext()
         val prefs = app.getSharedPreferences("roma_meshtastic", Context.MODE_PRIVATE)
@@ -30,6 +33,23 @@ class RadioReceiveTest {
             assertEquals("Synthetic message 1", reloaded.messages.first().text)
             assertEquals("Synthetic message 501", reloaded.messages.last().text)
             assertTrue(reloaded.messages.none { it.unread })
+        } finally {
+            MeshtasticViewModel.clearForPanic(app); MeshtasticViewModel.resumeAfterPanic()
+            prefs.edit().clear().commit()
+        }
+    }
+    @Test fun plainHistoryFromOlderVersionsIsSealedThenRemoved() {
+        val app: Application = ApplicationProvider.getApplicationContext()
+        val prefs = app.getSharedPreferences("roma_meshtastic", Context.MODE_PRIVATE)
+        val key = "messages.synthetic-migration"
+        try {
+            prefs.edit().clear().putString("lastArchive", key).putString(key, """[{"id":"a","packet":4,"from":2,"to":-1,"channel":0,"text":"Synthetic plain","time":1,"outgoing":false,"status":"x","unread":true}]""").commit()
+            val model = MeshtasticViewModel(app)
+            assertEquals("Synthetic plain", model.messages.single().text)
+            assertNull(prefs.getString(key, null))
+            val sealed = historyDir.listFiles()!!.single().readBytes().toString(Charsets.ISO_8859_1)
+            assertFalse(sealed.contains("Synthetic plain"))
+            assertEquals("Synthetic plain", MeshtasticViewModel(app).messages.single().text)
         } finally {
             MeshtasticViewModel.clearForPanic(app); MeshtasticViewModel.resumeAfterPanic()
             prefs.edit().clear().commit()
