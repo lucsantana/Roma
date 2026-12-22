@@ -2,10 +2,14 @@
 import json
 from pathlib import Path
 import plistlib
+import importlib.util
 import subprocess
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("prepare", ROOT / "scripts/prepare.py")
+prepare = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(prepare)
 
 
 class DesktopTests(unittest.TestCase):
@@ -47,13 +51,17 @@ class DesktopTests(unittest.TestCase):
         cache = ROOT / ".upstream" / manifest["upstream"]["cache"]
         revision = manifest["upstream"]["revision"]
         core = desktop / "bitchat-core/src/main/java"
+        shimmed = prepare.shimmed_names(ROOT / "apps/desktop/android-shims/src/main/kotlin")
+        self.assertNotIn("android.bluetooth.BluetoothDevice", shimmed)
         files = sorted(core.rglob("*.kt")) + sorted(core.rglob("*.java"))
         self.assertGreater(len(files), 40)
         for path in files:
             upstream = subprocess.check_output(
                 ["git", "show", f"{revision}:app/src/main/java/{path.relative_to(core).as_posix()}"], cwd=cache)
             self.assertEqual(path.read_bytes(), upstream, path.name)
-            self.assertNotRegex(path.read_text(encoding="utf-8"), r"(?m)^import (android\.(content|bluetooth)|androidx\.)")
+            # Android names are allowed only where :android-shims supplies them (Context, SharedPreferences, Log...).
+            for name in prepare.ANDROID_IMPORT.findall(path.read_text(encoding="utf-8")):
+                self.assertIn(name, shimmed, f"{path.name} imports {name}")
 
     def test_desktop_uses_shared_palette_icons_and_strings(self):
         generated = ROOT / ".build/desktop/app/src/main/kotlin/org/roma/desktop/generated"
@@ -75,6 +83,7 @@ class DesktopTests(unittest.TestCase):
             "main/cpp/AudioJni.cpp": "native/AudioJni.cpp",
             "main/java/org/roma/messenger/audio/AudioEnvelope.kt": "app/src/main/kotlin/org/roma/messenger/audio/AudioEnvelope.kt",
             "main/java/org/roma/messenger/audio/AudioModels.kt": "app/src/main/kotlin/org/roma/messenger/audio/AudioModels.kt",
+            "main/java/org/roma/messenger/audio/AudioArchive.kt": "app/src/main/kotlin/org/roma/messenger/audio/AudioArchive.kt",
             "test/java/org/roma/messenger/audio/AudioEnvelopeTest.kt": "app/src/test/kotlin/org/roma/messenger/audio/AudioEnvelopeTest.kt",
         }
         for source, target in pairs.items():
@@ -82,6 +91,9 @@ class DesktopTests(unittest.TestCase):
         archive_test = (desktop / "app/src/test/kotlin/org/roma/messenger/audio/AudioArchiveTest.kt").read_text(encoding="utf-8")
         self.assertNotIn("Robolectric", archive_test)
         self.assertIn("fun pagingPersistenceRotationAndPanicBarrier", archive_test)
+        history_test = (desktop / "app/src/test/kotlin/org/roma/messenger/radio/RadioHistoryTest.kt").read_text(encoding="utf-8")
+        self.assertNotIn("RunWith", history_test)
+        self.assertIn("RobolectricTestRunner", (android / "test/java/org/roma/messenger/radio/RadioHistoryTest.kt").read_text())
         build = (ROOT / "apps/desktop/app/build.gradle.kts").read_text()
         self.assertIn('systemProperty("roma.native.dir"', build)
         self.assertIn("appResourcesRootDir.set(nativeResources)", build)
@@ -137,6 +149,31 @@ class DesktopTests(unittest.TestCase):
         self.assertIn("ChatsPane(chat", root)
         self.assertIn("ChannelsPane(radio, chat", root)
         self.assertNotIn("ComingSoon", root)
+
+    def test_desktop_runs_the_bitchat_mesh_engine_unchanged(self):
+        """Phase 4 groundwork: MeshCore and its parts are upstream bytes; only the radio below them is desktop's."""
+        desktop = ROOT / ".build/desktop"
+        manifest = json.loads((desktop / "roma-build.json").read_text())
+        cache = ROOT / ".upstream" / manifest["upstream"]["cache"]
+        revision = manifest["upstream"]["revision"]
+        core = desktop / "bitchat-core/src/main/java/com/bitchat/android"
+        for name in ("mesh/MeshCore.kt", "mesh/MessageHandler.kt", "mesh/SecurityManager.kt", "mesh/FragmentManager.kt",
+                     "mesh/StoreForwardManager.kt", "noise/NoiseEncryptionService.kt", "crypto/EncryptionService.kt"):
+            self.assertTrue((core / name).is_file(), name)
+        for name in ("BluetoothMeshService.kt", "BluetoothGattServerManager.kt", "BluetoothPacketBroadcaster.kt"):
+            self.assertFalse((core / "mesh" / name).exists(), name)
+        # The one cut: an unused import of the Android Bluetooth broadcaster.
+        gossip = (desktop / "bitchat-core/src/patched/kotlin/com/bitchat/android/sync/GossipSyncManager.kt").read_text(encoding="utf-8")
+        original = subprocess.check_output(["git", "show", f"{revision}:app/src/main/java/com/bitchat/android/sync/GossipSyncManager.kt"],
+                                           cwd=cache, text=True)
+        self.assertEqual(gossip, original.replace("import com.bitchat.android.mesh.BluetoothPacketBroadcaster\n", "", 1))
+        # Desktop ports keep the upstream names the engine calls; they must not also be copied from upstream.
+        ports = ROOT / "apps/desktop/bitchat-core/src/main/kotlin/com/bitchat/android"
+        for name in ("services/AppStateStore.kt", "ui/debug/DebugSettingsManager.kt", "features/file/FileUtils.kt",
+                     "features/voice/PttAudioPlayer.kt"):
+            self.assertTrue((ports / name).is_file(), name)
+            self.assertFalse((core / name).exists(), name)
+        self.assertTrue((desktop / "bitchat-core/src/test/kotlin/org/roma/desktop/core/MeshCoreLoopbackTest.kt").is_file())
 
     def test_desktop_settings_warn_that_tor_is_off(self):
         text = (ROOT / "apps/desktop/app/src/main/kotlin/org/roma/desktop/RomaStrings.kt").read_text(encoding="utf-8")

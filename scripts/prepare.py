@@ -489,9 +489,10 @@ def configure_ios(tree: Path) -> None:
 # (Log, Parcelable, @Parcelize). Files that need Android services are left out until ported.
 DESKTOP_CORE_DIRS = {
     "protocol": (),
-    "noise": ("NoiseEncryptionService.kt",),
+    "noise": (),
     "model": ("FileSharingManager.kt",),
     "sync": ("GossipSyncManager.kt",),
+    "services/meshgraph": (),
 }
 DESKTOP_CORE_FILES = ("util/AppConstants.kt", "util/BinaryEncodingUtils.kt",
                       "util/ByteArrayExtensions.kt", "util/ByteArrayWrapper.kt",
@@ -501,7 +502,25 @@ DESKTOP_CORE_FILES = ("util/AppConstants.kt", "util/BinaryEncodingUtils.kt",
                       "nostr/NostrRequest.kt", "nostr/NostrProofOfWork.kt", "nostr/NostrEventDeduplicator.kt",
                       "nostr/NostrProtocol.kt", "nostr/NostrEmbeddedBitChat.kt",
                       "mesh/MeshPacketUtils.kt", "services/ContactIdentityResolver.kt", "favorites/FavoriteControlMessage.kt",
-                      "geohash/Geohash.kt", "geohash/LocationChannel.kt")
+                      "geohash/Geohash.kt", "geohash/LocationChannel.kt",
+                      # Phase 4: the Bluetooth mesh engine above the radio (MeshCore and everything it drives:
+                      # fragments, relay, store-and-forward, Noise sessions, peers, gossip sync). Only the
+                      # Bluetooth transport, service lifecycle and Android UI stay out; desktop ports those.
+                      *(f"mesh/{name}.kt" for name in (
+                          "AnnouncementIdentityValidator", "AuthenticatedPeerStateCoordinator", "BLEPacketPaddingPolicy",
+                          "DirectLinkAnnouncementPolicy", "FragmentManager", "FragmentingPacketSender",
+                          "MeshConnectionTracker", "MeshCore", "MeshDelegate", "MeshService", "MeshTransport",
+                          "MessageHandler", "PacketProcessor", "PacketRelayManager", "PeerFingerprintManager", "PeerManager",
+                          "PrivateMediaSecurity", "PrivateMediaTransfer", "RetryingControlPacketSender", "SecurityManager",
+                          "StoreForwardManager", "TransferProgressManager")),
+                      "crypto/EncryptionService.kt", "identity/SecureIdentityStateManager.kt",
+                      "favorites/FavoritesPersistenceService.kt", "features/voice/VoiceBurstPacket.kt",
+                      # What MeshCore reports to and reads from: contacts, seen-message and verification services,
+                      # the transport bridge and live voice assembly. AppStateStore, DebugSettingsManager,
+                      # FileUtils and PttAudioPlayer are desktop ports in apps/desktop/bitchat-core/src/main/kotlin.
+                      "services/ContactDirectory.kt", "services/SeenMessageStore.kt", "services/PrivateMessageArrivalOrder.kt",
+                      "services/VerificationService.kt", "service/TransportBridgeService.kt", "nostr/GeohashAliasRegistry.kt",
+                      "features/voice/LiveVoiceManager.kt", "features/voice/LiveVoicePreferences.kt")
 # Upstream files used with one documented cut, written to bitchat-core/src/patched (never to src/main/java,
 # which holds only byte-for-byte upstream files). NostrIdentity.kt keeps the NostrIdentity class; its
 # NostrIdentityBridge object needs Android storage and favorites, and desktop ports it (GeohashIdentities).
@@ -510,6 +529,11 @@ NOSTR_IDENTITY_IMPORTS = ("import android.content.Context\n",
                           "import com.bitchat.android.favorites.FavoritesPersistenceService\n",
                           "import com.bitchat.android.identity.SecureIdentityStateManager\n")
 NOSTR_IDENTITY_BRIDGE = ("/**\n * Bridge between Noise and Nostr identities", "// Extension functions for data conversion")
+# Upstream files whose only change is dropping exact lines (each must occur once), also under src/patched.
+DESKTOP_CORE_CUTS = {
+    # An unused import of the Android Bluetooth broadcaster, which desktop replaces with its own transport.
+    "sync/GossipSyncManager.kt": ("import com.bitchat.android.mesh.BluetoothPacketBroadcaster\n",),
+}
 # The pinned relay coordinates, so desktop picks the same 5 nearest relays for a geohash as the phones.
 NOSTR_RELAYS_ASSET = "app/src/main/assets/nostr_relays.csv"
 # Upstream unit tests for those sources, run unchanged on the desktop JVM.
@@ -517,18 +541,123 @@ DESKTOP_CORE_TESTS = ("model/IdentityAnnouncementTest.kt", "model/AuthenticatedP
                       "noise/NoiseExternalVectorTest.kt", "noise/NoiseSessionManagerHandshakeTimeoutTest.kt",
                       "noise/NoiseSessionManagerIdentityBindingTest.kt",
                       "sync/GCSFilterTest.kt", "sync/GCSFilterParameterTest.kt",
-                      "nostr/NostrProtocolTest.kt", "nostr/NostrEventDeduplicatorTest.kt")
-DESKTOP_CORE_JAVA_TESTS = ("nostr/Bech32PaddingTest.kt",)
+                      "nostr/NostrProtocolTest.kt", "nostr/NostrEventDeduplicatorTest.kt",
+                      # Phase 4: the mesh engine's own tests (Bluetooth transport and power tests stay on Android).
+                      "mesh/AuthenticatedPeerStateCoordinatorTest.kt", "mesh/DirectLinkAnnouncementPolicyTest.kt",
+                      "mesh/MessageHandlerTest.kt", "mesh/PacketProcessorAnnounceSideEffectTest.kt",
+                      "mesh/PacketProcessorLoadTest.kt", "mesh/PacketRelayManagerTest.kt", "mesh/PrivateMediaSecurityTest.kt",
+                      "mesh/PrivateMediaTransferPreparerTest.kt", "mesh/RetryingControlPacketSenderTest.kt",
+                      "mesh/SecurityManagerTest.kt", "services/meshgraph/MeshGraphServiceTest.kt", "sync/GossipSyncLoadTest.kt")
+DESKTOP_CORE_JAVA_TESTS = ("nostr/Bech32PaddingTest.kt", "crypto/EncryptionServiceTest.kt", "favorites/FavoriteRelationshipTest.kt",
+                           "mesh/BLEPacketPaddingPolicyTest.kt", "mesh/FragmentManagerTest.kt", "mesh/FragmentingPacketSenderTest.kt")
 # Roma's own Android overlay files that are plain JVM code, shared unchanged with desktop.
 ANDROID_OVERLAY = ROOT / "apps/android/overlay/app/src"
 DESKTOP_SHARED = ("main/java/org/roma/messenger/audio/AudioEnvelope.kt", "main/java/org/roma/messenger/audio/AudioModels.kt",
+                  "main/java/org/roma/messenger/audio/AudioArchive.kt",
                   "test/java/org/roma/messenger/audio/AudioEnvelopeTest.kt",
-                  "main/java/org/roma/messenger/radio/RadioModels.kt", "test/java/org/roma/messenger/radio/RadioCodecTest.kt")
-# The Android archive test runs against the desktop archive port; only its Robolectric runner is dropped.
+                  "main/java/org/roma/messenger/radio/RadioModels.kt", "test/java/org/roma/messenger/radio/RadioCodecTest.kt",
+                  "main/java/org/roma/messenger/radio/RadioProtocol.kt", "main/java/org/roma/messenger/radio/RadioArchive.kt",
+                  "main/java/org/roma/messenger/radio/RadioHistoryWriter.kt",
+                  "test/java/org/roma/messenger/radio/RadioProtocolTest.kt", "test/java/org/roma/messenger/SharedVectorsTest.kt")
+# Shared tests that need Robolectric on Android (for org.json or the archive port); desktop drops only the runner.
+ROBOLECTRIC_SHARED = ("test/java/org/roma/messenger/audio/AudioArchiveTest.kt", "test/java/org/roma/messenger/radio/RadioHistoryTest.kt")
 ROBOLECTRIC_RUNNER = ("import org.junit.runner.RunWith\nimport org.robolectric.RobolectricTestRunner\nimport org.robolectric.annotation.Config\n",
                       "@RunWith(RobolectricTestRunner::class)\n@Config(sdk=[28], manifest=Config.NONE)\n")
 DESKTOP_PACKAGE = "org.roma.desktop"
 ANDROID_STRING = re.compile(r'<string name="(roma_[a-z0-9_]+)">(.*?)</string>', re.S)
+
+
+VECTORS = ROOT / "shared/vectors/roma-vectors.json"
+HEX = re.compile(r"(?:[0-9a-f]{2})+")
+UINT32 = range(0, 2**32)
+
+
+def swift_string(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+
+
+def load_vectors() -> dict:
+    """Read the cross-platform vectors and check their shape before any platform test is generated from them."""
+    data = json.loads(VECTORS.read_text(encoding="utf-8"))
+    for item in data["audio_envelopes"]:
+        if set(item) != {"key", "packet", "text", "encrypted"} or not isinstance(item["encrypted"], bool):
+            raise ValueError(f"Bad audio envelope vector: {item}")
+    for item in data["audio_envelopes_rejected"]:
+        if set(item) != {"key", "packet"}:
+            raise ValueError(f"Bad rejected audio envelope vector: {item}")
+    for item in data["audio_pairings"]:
+        if not isinstance(item["qr"], bool) or len({"key", "error"} & set(item)) != 1 or set(item) - {"input", "qr", "key", "error"}:
+            raise ValueError(f"Bad audio pairing vector: {item}")
+    for item in data["radio_configs"]:
+        if set(item) != {"id", "hex"} or item["id"] not in UINT32 or not HEX.fullmatch(item["hex"]):
+            raise ValueError(f"Bad radio config vector: {item}")
+    for item in data["radio_texts"]:
+        if (set(item) != {"text", "to", "channel", "id", "hop_limit", "want_ack", "hex"} or item["to"] not in UINT32
+                or item["id"] not in UINT32 or item["channel"] not in range(8) or item["hop_limit"] not in range(8)
+                or not isinstance(item["want_ack"], bool) or not HEX.fullmatch(item["hex"])):
+            raise ValueError(f"Bad radio text vector: {item}")
+    return data
+
+
+def kotlin_vectors(data: dict) -> str:
+    s, b = kotlin_string, lambda value: "true" if value else "false"
+    optional = lambda value: "null" if value is None else s(value)
+    rows = lambda items, render: "".join(f"        {render(item)},\n" for item in items)
+    return ("// Generated by scripts/prepare.py from shared/vectors/roma-vectors.json. Do not edit.\n"
+            "package org.roma.messenger\n\ninternal object RomaVectors {\n"
+            "    data class Envelope(val key: String, val packet: String, val text: String, val encrypted: Boolean)\n"
+            "    data class Rejected(val key: String, val packet: String)\n"
+            "    data class Pairing(val input: String, val qr: Boolean, val key: String?, val error: String?)\n"
+            "    data class RadioConfig(val id: Long, val hex: String)\n"
+            "    data class RadioText(val text: String, val to: Long, val channel: Int, val id: Long, val hopLimit: Int,"
+            " val wantAck: Boolean, val hex: String)\n\n"
+            "    val audioEnvelopes = listOf(\n" + rows(data["audio_envelopes"], lambda v:
+                f"Envelope({s(v['key'])}, {s(v['packet'])}, {s(v['text'])}, {b(v['encrypted'])})") + "    )\n"
+            "    val audioEnvelopesRejected = listOf(\n" + rows(data["audio_envelopes_rejected"], lambda v:
+                f"Rejected({s(v['key'])}, {s(v['packet'])})") + "    )\n"
+            "    val audioPairings = listOf(\n" + rows(data["audio_pairings"], lambda v:
+                f"Pairing({s(v['input'])}, {b(v['qr'])}, {optional(v.get('key'))}, {optional(v.get('error'))})") + "    )\n"
+            "    val radioConfigs = listOf(\n" + rows(data["radio_configs"], lambda v:
+                f"RadioConfig({v['id']}L, {s(v['hex'])})") + "    )\n"
+            "    val radioTexts = listOf(\n" + rows(data["radio_texts"], lambda v:
+                f"RadioText({s(v['text'])}, {v['to']}L, {v['channel']}, {v['id']}L, {v['hop_limit']}, {b(v['want_ack'])}, {s(v['hex'])})")
+            + "    )\n}\n")
+
+
+def swift_vectors(data: dict) -> str:
+    s, b = swift_string, lambda value: "true" if value else "false"
+    optional = lambda value: "nil" if value is None else s(value)
+    rows = lambda items, render: "".join(f"        {render(item)},\n" for item in items)
+    return ("// Generated by scripts/prepare.py from shared/vectors/roma-vectors.json. Do not edit.\n"
+            "import Foundation\n\nenum RomaVectors {\n"
+            "    struct Envelope { let key: String; let packet: String; let text: String; let encrypted: Bool }\n"
+            "    struct Rejected { let key: String; let packet: String }\n"
+            "    struct Pairing { let input: String; let qr: Bool; let key: String?; let error: String? }\n"
+            "    struct RadioConfig { let id: UInt32; let hex: String }\n"
+            "    struct RadioText { let text: String; let to: UInt32; let channel: UInt32; let id: UInt32; let hopLimit: UInt32;"
+            " let wantAck: Bool; let hex: String }\n\n"
+            "    static let audioEnvelopes: [Envelope] = [\n" + rows(data["audio_envelopes"], lambda v:
+                f"Envelope(key: {s(v['key'])}, packet: {s(v['packet'])}, text: {s(v['text'])}, encrypted: {b(v['encrypted'])})") + "    ]\n"
+            "    static let audioEnvelopesRejected: [Rejected] = [\n" + rows(data["audio_envelopes_rejected"], lambda v:
+                f"Rejected(key: {s(v['key'])}, packet: {s(v['packet'])})") + "    ]\n"
+            "    static let audioPairings: [Pairing] = [\n" + rows(data["audio_pairings"], lambda v:
+                f"Pairing(input: {s(v['input'])}, qr: {b(v['qr'])}, key: {optional(v.get('key'))}, error: {optional(v.get('error'))})")
+            + "    ]\n"
+            "    static let radioConfigs: [RadioConfig] = [\n" + rows(data["radio_configs"], lambda v:
+                f"RadioConfig(id: {v['id']}, hex: {s(v['hex'])})") + "    ]\n"
+            "    static let radioTexts: [RadioText] = [\n" + rows(data["radio_texts"], lambda v:
+                f"RadioText(text: {s(v['text'])}, to: {v['to']}, channel: {v['channel']}, id: {v['id']}, hopLimit: {v['hop_limit']}, "
+                f"wantAck: {b(v['want_ack'])}, hex: {s(v['hex'])})") + "    ]\n}\n")
+
+
+def write_vectors(tree: Path, platform: str) -> None:
+    data = load_vectors()
+    if platform == "ios":
+        (tree / "bitchatTests/RomaVectors.swift").write_text(swift_vectors(data), encoding="utf-8")
+        return
+    target = tree / ("app/src/test/java" if platform == "android" else "app/src/test/kotlin") / "org/roma/messenger/RomaVectors.kt"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(kotlin_vectors(data), encoding="utf-8")
 
 
 def kotlin_string(value: str) -> str:
@@ -543,6 +672,21 @@ def android_strings(folder: str) -> dict[str, str]:
         value = value.replace("\\'", "'").replace('\\"', '"').replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
         result[name] = re.sub(r"%(\d+)\$[ds]", r"%\1$s", value)
     return result
+
+
+ANDROID_IMPORT = re.compile(r"^import ((?:android|androidx)\.[\w.*]+)", re.M)
+SHIM_DECLARATION = re.compile(r"^(?:(?:inline|open|abstract|data|enum|annotation|fun|internal)\s+)*"
+                              r"(?:class|object|interface|fun)\s+(?:[\w<>, ]+\.)?(\w+)", re.M)
+
+
+def shimmed_names(shims: Path) -> set[str]:
+    """Fully qualified top-level names that :android-shims declares, e.g. android.content.Context."""
+    names = set()
+    for path in shims.rglob("*.kt"):
+        text = path.read_text(encoding="utf-8")
+        package = re.search(r"^package ([\w.]+)", text, re.M).group(1)
+        names.update(f"{package}.{name}" for name in SHIM_DECLARATION.findall(text))
+    return names
 
 
 def configure_desktop(upstream: Path, tree: Path) -> None:
@@ -574,23 +718,37 @@ def configure_desktop(upstream: Path, tree: Path) -> None:
     patched = tree / "bitchat-core/src/patched/kotlin/com/bitchat/android" / NOSTR_IDENTITY
     patched.parent.mkdir(parents=True, exist_ok=True)
     patched.write_text(identity[:start] + identity[end:], encoding="utf-8")
+    patched_files = [patched]
+    for name, cuts in DESKTOP_CORE_CUTS.items():
+        text = (source / name).read_text(encoding="utf-8")
+        for cut in cuts:
+            if text.count(cut) != 1:
+                raise ValueError(f"Upstream drift in {name}: {cut.strip()}")
+            text = text.replace(cut, "")
+        target = tree / "bitchat-core/src/patched/kotlin/com/bitchat/android" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        patched_files.append(target)
     resources = tree / "nostr/src/main/resources"
     resources.mkdir(parents=True, exist_ok=True)
     shutil.copy2(upstream / NOSTR_RELAYS_ASSET, resources / "nostr_relays.csv")
     shutil.copy2(upstream / "LICENSE.md", tree / "bitchat-core/LICENSE.md")
-    android_only = [str(path.relative_to(tree)) for path in sorted(core.rglob("*.kt")) + [patched]
-                    if re.search(r"^import (android\.(content|bluetooth|net|app)|androidx\.)", path.read_text(encoding="utf-8"), re.M)]
+    provided = shimmed_names(tree / "android-shims/src/main/kotlin")
+    android_only = sorted({f"{path.relative_to(tree)}: {name}" for path in sorted(core.rglob("*.kt")) + patched_files
+                           for name in ANDROID_IMPORT.findall(path.read_text(encoding="utf-8")) if name not in provided})
     if android_only:
-        raise ValueError(f"Upstream drift: desktop core files now need Android services: {android_only}")
+        raise ValueError(f"Upstream drift: desktop core files now need Android APIs that :android-shims lacks: {android_only}")
 
     for name in DESKTOP_SHARED:
         target = tree / "app/src" / name.replace("/java/", "/kotlin/", 1)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ANDROID_OVERLAY / name, target)
-    archive_test = tree / "app/src/test/kotlin/org/roma/messenger/audio/AudioArchiveTest.kt"
-    shutil.copy2(ANDROID_OVERLAY / "test/java/org/roma/messenger/audio/AudioArchiveTest.kt", archive_test)
-    for text in ROBOLECTRIC_RUNNER:
-        replace_exact(archive_test, text, "")
+    for name in ROBOLECTRIC_SHARED:
+        target = tree / "app/src" / name.replace("/java/", "/kotlin/", 1)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ANDROID_OVERLAY / name, target)
+        for text in ROBOLECTRIC_RUNNER:
+            replace_exact(target, text, "")
     shutil.copy2(ANDROID_OVERLAY / "main/cpp/AudioJni.cpp", tree / "native/AudioJni.cpp")
 
     generated = tree / "app/src/main/kotlin" / DESKTOP_PACKAGE.replace(".", "/") / "generated"
@@ -684,12 +842,14 @@ def prepare(platform: str, offline: bool = False, refresh: bool = False) -> Path
                       stage / "localPackages/RomaAudioDSP/Sources")
             license_path = stage / entry["license_file"]
         shutil.copytree(audio, native, dirs_exist_ok=True)
+        write_vectors(stage, platform)
         if hashlib.sha256(license_path.read_bytes()).hexdigest() != license_hash:
             raise ValueError("Upstream license was modified")
         manifest = {
             "schema": 1, "platform": platform, "upstream": entry,
             "lock_sha256": hashlib.sha256(lock_bytes).hexdigest(),
             "palette_sha256": hashlib.sha256((ROOT / "design/palette.json").read_bytes()).hexdigest(),
+            "vectors_sha256": hashlib.sha256(VECTORS.read_bytes()).hexdigest(),
             "meshtastic_lock_sha256": hashlib.sha256((ROOT / "meshtastic.lock.json").read_bytes()).hexdigest(),
             "audio_lock_sha256": hashlib.sha256((ROOT / "audio.lock.json").read_bytes()).hexdigest(),
             "audio_sha256": {str(p.relative_to(audio)): hashlib.sha256(p.read_bytes()).hexdigest()

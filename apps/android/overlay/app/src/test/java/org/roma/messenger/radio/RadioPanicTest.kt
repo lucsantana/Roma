@@ -10,6 +10,9 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class RadioPanicTest {
+    private lateinit var historyDir: java.io.File
+    @org.junit.Before fun useTestArchive() { historyDir = RadioTestArchive.install() }
+    @org.junit.After fun dropTestArchive() { historyDir.deleteRecursively() }
     @Test fun panicClearsEveryLiveViewModel() {
         val context: android.app.Application = ApplicationProvider.getApplicationContext()
         val prefs = context.getSharedPreferences("roma_meshtastic", Context.MODE_PRIVATE)
